@@ -129,12 +129,15 @@ function SignaturePad({ onChange }) {
 }
 
 const LOAN_ROWS_PER_PAGE = 26;
+const LOAN_MIN_ROWS = 10;
 
 export function LoanSheet({ no, data, returnedAt }) {
-  const devices = data.devices?.length > 0 ? data.devices : [null];
+  const devices = data.devices || [];
   const { label } = usePrintLabels();
   const pageCount = Math.max(1, Math.ceil(devices.length / LOAN_ROWS_PER_PAGE));
   const pages = Array.from({ length: pageCount }, (_, p) => devices.slice(p * LOAN_ROWS_PER_PAGE, (p + 1) * LOAN_ROWS_PER_PAGE));
+  const lastPage = pages[pages.length - 1];
+  while (lastPage.length < LOAN_MIN_ROWS) lastPage.push(null);
 
   return (
     <>
@@ -185,7 +188,10 @@ export function LoanSheet({ no, data, returnedAt }) {
               </thead>
               <tbody>
                 {rows.map((item, index) => item === null ? (
-                  <tr key="empty"><td colSpan="5" className="hv-center">—</td></tr>
+                  <tr key={`blank-${index}`}>
+                    <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
+                    <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                  </tr>
                 ) : (
                   <tr key={item.id}>
                     <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
