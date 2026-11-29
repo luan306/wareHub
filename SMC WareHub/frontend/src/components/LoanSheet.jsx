@@ -129,7 +129,7 @@ function SignaturePad({ onChange }) {
 }
 
 const LOAN_ROWS_PER_PAGE = 26;
-const LOAN_MIN_ROWS = 10;
+const LOAN_MIN_ROWS = 20;
 
 export function LoanSheet({ no, data, returnedAt }) {
   const devices = data.devices || [];
@@ -144,91 +144,107 @@ export function LoanSheet({ no, data, returnedAt }) {
       {pages.map((rows, pageIndex) => {
         const isLast = pageIndex === pageCount - 1;
         return (
-          <div className="hv-sheet" key={pageIndex}>
-            <div className="hv-head">
-              <img src={smcLogo} alt="SMC" />
-              <div className="hv-title">
-                <h1>{label('loan.title_en')}</h1>
-                <p>{label('loan.title_vi')}</p>
+          <div className="hv-sheet loan-sheet" key={pageIndex}>
+            <div className="loan-sheet-table">
+              <div className="loan-sheet-row">
+                <div className="loan-sheet-cell">
+                  <div className="hv-head">
+                    <img src={smcLogo} alt="SMC" />
+                    <div className="hv-title">
+                      <h1>{label('loan.title_en')}</h1>
+                      <p>{label('loan.title_vi')}</p>
+                    </div>
+                    <div className="hv-formno">{pageCount > 1 ? `page ${pageIndex + 1}/${pageCount}` : <>&nbsp;</>}</div>
+                  </div>
+
+                  <div className="hv-reg">
+                    <span />
+                    <span className="hv-no">No.: <b>{no}</b></span>
+                  </div>
+
+                  <table className="hv-info">
+                    <colgroup><col style={{ width: '22%' }} /><col style={{ width: '28%' }} /><col style={{ width: '22%' }} /><col style={{ width: '28%' }} /></colgroup>
+                    <tbody>
+                      <tr>
+                        <th>{label('loan.field_full_name_en')} <i className="hv-vi-inline">({label('loan.field_full_name_vi')})</i>:</th>
+                        <td className="hv-center">{data.borrower_name}</td>
+                        <th>{label('loan.field_department_en')} <i className="hv-vi-inline">({label('loan.field_department_vi')})</i>:</th>
+                        <td className="hv-center">{data.department || '—'}</td>
+                      </tr>
+                      <tr>
+                        <th>{label('loan.field_employee_id_en')} <i className="hv-vi-inline">({label('loan.field_employee_id_vi')})</i>:</th>
+                        <td className="hv-center">{data.employee_id || '—'}</td>
+                        <th>{label('loan.field_cost_center_en')} <i className="hv-vi-inline">({label('loan.field_cost_center_vi')})</i>:</th>
+                        <td className="hv-center">{data.cost_center || '—'}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <div className="hv-band hv-band-gap">{label('loan.band_devices')}</div>
+                  <table className="hv-attach-table">
+                    <colgroup>
+                      <col style={{ width: '8%' }} /><col style={{ width: '27%' }} /><col style={{ width: '25%' }} />
+                      <col style={{ width: '18%' }} /><col style={{ width: '22%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr><th>{label('loan.col_no')}</th><th>{label('loan.col_device_name')}</th><th>{label('loan.col_serial')}</th><th>{label('loan.col_type')}</th><th>{label('loan.col_model')}</th></tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((item, index) => item === null ? (
+                        <tr key={`blank-${index}`}>
+                          <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
+                          <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                        </tr>
+                      ) : (
+                        <tr key={item.id}>
+                          <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
+                          <td className="hv-center">{item.ten || '—'}</td>
+                          <td className="hv-center mono">{item.ma || '—'}</td>
+                          <td className="hv-center">{LOAI_LABELS_EN[item.loai] || item.loai}</td>
+                          <td className="hv-center">{item.model || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  {isLast && data.notes && (
+                    <>
+                      <div className="hv-band hv-band-gap">{label('loan.band_notes')}</div>
+                      <table className="hv-info"><tbody><tr><td>{data.notes}</td></tr></tbody></table>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="hv-formno">{pageCount > 1 ? `page ${pageIndex + 1}/${pageCount}` : <>&nbsp;</>}</div>
+
+              {isLast && (
+                <div className="loan-sheet-row loan-sheet-fill">
+                  <div className="loan-sheet-cell">&nbsp;</div>
+                </div>
+              )}
+
+              {isLast && (
+                <div className="loan-sheet-row">
+                  <div className="loan-sheet-cell">
+                    <div className="hv-signs">
+                      <table>
+                        <colgroup /><thead><tr><th className="hv-sign-title">{label('loan.sign_borrower')}</th></tr></thead>
+                        <tbody>
+                          <tr className="hv-sign-space">
+                            <td className="hv-center">
+                              {data.signature && <img src={data.signature} alt="signature" className="loan-sig-img" />}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <table>
+                        <thead><tr><th className="hv-sign-title">{label('loan.sign_return_date')}</th></tr></thead>
+                        <tbody><tr className="hv-sign-space"><td className="hv-center">{returnedAt ? formatDateTimeDisplay(returnedAt) : ' '}</td></tr></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-
-            <div className="hv-reg">
-              <span />
-              <span className="hv-no">No.: <b>{no}</b></span>
-            </div>
-
-            <table className="hv-info">
-              <colgroup><col style={{ width: '22%' }} /><col style={{ width: '28%' }} /><col style={{ width: '22%' }} /><col style={{ width: '28%' }} /></colgroup>
-              <tbody>
-                <tr>
-                  <th>{label('loan.field_full_name_en')} <i className="hv-vi-inline">({label('loan.field_full_name_vi')})</i>:</th>
-                  <td className="hv-center">{data.borrower_name}</td>
-                  <th>{label('loan.field_department_en')} <i className="hv-vi-inline">({label('loan.field_department_vi')})</i>:</th>
-                  <td className="hv-center">{data.department || '—'}</td>
-                </tr>
-                <tr>
-                  <th>{label('loan.field_employee_id_en')} <i className="hv-vi-inline">({label('loan.field_employee_id_vi')})</i>:</th>
-                  <td className="hv-center">{data.employee_id || '—'}</td>
-                  <th>{label('loan.field_cost_center_en')} <i className="hv-vi-inline">({label('loan.field_cost_center_vi')})</i>:</th>
-                  <td className="hv-center">{data.cost_center || '—'}</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div className="hv-band hv-band-gap">{label('loan.band_devices')}</div>
-            <table className="hv-attach-table">
-              <colgroup>
-                <col style={{ width: '8%' }} /><col style={{ width: '27%' }} /><col style={{ width: '25%' }} />
-                <col style={{ width: '18%' }} /><col style={{ width: '22%' }} />
-              </colgroup>
-              <thead>
-                <tr><th>{label('loan.col_no')}</th><th>{label('loan.col_device_name')}</th><th>{label('loan.col_serial')}</th><th>{label('loan.col_type')}</th><th>{label('loan.col_model')}</th></tr>
-              </thead>
-              <tbody>
-                {rows.map((item, index) => item === null ? (
-                  <tr key={`blank-${index}`}>
-                    <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
-                    <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
-                  </tr>
-                ) : (
-                  <tr key={item.id}>
-                    <td className="hv-center">{pageIndex * LOAN_ROWS_PER_PAGE + index + 1}</td>
-                    <td className="hv-center">{item.ten || '—'}</td>
-                    <td className="hv-center mono">{item.ma || '—'}</td>
-                    <td className="hv-center">{LOAI_LABELS_EN[item.loai] || item.loai}</td>
-                    <td className="hv-center">{item.model || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {isLast && data.notes && (
-              <>
-                <div className="hv-band hv-band-gap">{label('loan.band_notes')}</div>
-                <table className="hv-info"><tbody><tr><td>{data.notes}</td></tr></tbody></table>
-              </>
-            )}
-
-            {isLast && (
-              <div className="hv-signs">
-                <table>
-                  <colgroup /><thead><tr><th className="hv-sign-title">{label('loan.sign_borrower')}</th></tr></thead>
-                  <tbody>
-                    <tr className="hv-sign-space">
-                      <td className="hv-center">
-                        {data.signature && <img src={data.signature} alt="signature" className="loan-sig-img" />}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-                <table>
-                  <thead><tr><th className="hv-sign-title">{label('loan.sign_return_date')}</th></tr></thead>
-                  <tbody><tr className="hv-sign-space"><td className="hv-center">{returnedAt ? formatDateTimeDisplay(returnedAt) : ' '}</td></tr></tbody>
-                </table>
-              </div>
-            )}
           </div>
         );
       })}

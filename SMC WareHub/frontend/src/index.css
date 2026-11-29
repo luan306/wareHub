@@ -692,7 +692,12 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
   .print-page .device-label-table, .print-page .device-label-table td { border-color: #000; background: #fff; }
 }
 
-.hv-sheet { width: 194mm; box-sizing: border-box; background: #fff; color: #000; font: 9pt/1.25 var(--font-print-sans); border: .4mm solid #000; }
+.hv-sheet { width: 194mm; box-sizing: border-box; background: #fff; color: #000; font: 9pt/1.25 var(--font-print-sans); border: .4mm solid #000; display: flex; flex-direction: column; }
+.hv-sheet.loan-sheet { border: 0; display: block; }
+.loan-sheet-table { display: table; width: 100%; height: 100%; }
+.loan-sheet-row { display: table-row; }
+.loan-sheet-cell { display: table-cell; vertical-align: top; }
+.loan-sheet-fill > .loan-sheet-cell { height: 100%; }
 .hv-sheet table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .hv-sheet th, .hv-sheet td { border: .35mm solid #000; padding: .9mm 1.6mm; vertical-align: middle; word-break: break-word; }
 .hv-sheet th { font: 700 9pt var(--font-print-serif); text-align: center; }
@@ -720,7 +725,7 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
 .hv-policy ul { margin: 0; padding: 0; list-style: none; }
 .hv-policy li { position: relative; padding-left: 3mm; margin: 0 0 .5mm; }
 .hv-policy li::before { content: '♦'; position: absolute; left: 0; font-size: 6.5pt; top: .35mm; }
-.hv-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 4mm; }
+.hv-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 4mm; flex: 1 1 auto; }
 .hv-signs table { border: 0; }
 .hv-sign-title { font: 700 10pt var(--font-print-serif); letter-spacing: .3px; }
 .hv-signs thead th { font: 400 8.6pt var(--font-print-serif); }
@@ -754,6 +759,7 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
   body.printing-handover .handover-print-root { display: block !important; visibility: visible; }
   body.printing-handover .handover-print-root * { visibility: visible; }
   body.printing-handover .handover-print-root .hv-sheet { zoom: 1; box-shadow: none; box-sizing: border-box; width: 210mm; min-height: 284mm; padding: 8mm; margin: 0 auto; }
+  body.printing-handover .handover-print-root .hv-sheet.loan-sheet { height: 284mm; }
   body.printing-handover .handover-print-root .hv-attach-sheet { height: auto; min-height: 284mm; }
   body.printing-handover .handover-print-root .hv-attach-table { break-inside: auto; }
   body.printing-handover .handover-print-root .hv-attach-table thead { display: table-header-group; }
