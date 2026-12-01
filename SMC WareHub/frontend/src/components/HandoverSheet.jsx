@@ -38,7 +38,7 @@ export function buildHandoverData(device) {
     phone_number: (isPhone && device.phone_number) || 'N/A',
     windows: isPhone ? 'N/A' : device.os_name || 'Win 11 Professional',
     office: isPhone ? 'N/A' : device.office_name || 'Office 365',
-    peripherals: isPhone ? 'N/A' : 'Wire Mouse and Keyboard',
+    peripherals: isPhone ? 'N/A' : 'Wireless Dell',
     monitor: '',
     monitors: [],
     model: device.model || '',
@@ -263,10 +263,10 @@ export function AttachmentSheet({ data }) {
 }
 
 const WINDOWS_OPTIONS = ['Win 11 Professional', 'Win 10 Professional', 'N/A'];
-const OFFICE_OPTIONS = ['Office 365', 'Office 2016', 'Office 2019', 'Office 2024', 'N/A'];
+const OFFICE_OPTIONS = ['Office 365', 'Office 2016', 'Office 2019', 'Office 2024','Office 2021', 'N/A'];
 const ADAPTER_OPTIONS = ['Adapter Dell 65W', 'Adapter Dell 45W', 'PSU C13', 'SAMSUNG Fast Charge Adapter', 'N/A'];
 const PHONE_ADAPTER_OPTIONS = ['SAMSUNG Fast Charge Adapter', 'N/A'];
-const PERIPHERALS_OPTIONS = ['Wire Mouse and Keyboard', 'Wireless Dell', 'N/A'];
+const PERIPHERALS_OPTIONS = ['Wireless Dell','Wire Mouse and Keyboard', 'N/A'];
 
 const INFO_GROUPS = [
   {
