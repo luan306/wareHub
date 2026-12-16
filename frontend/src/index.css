@@ -730,7 +730,7 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
 .hv-sign-title { font: 700 10pt var(--font-print-serif); letter-spacing: .3px; }
 .hv-signs thead th { font: 400 8.6pt var(--font-print-serif); }
 .hv-signs thead .hv-sign-title { font: 700 10pt var(--font-print-serif); }
-.hv-sign-space td { height: 26mm; }
+.hv-sign-space td { height: 26mm; border: 1px dashed #999 !important; }
 .hv-resigned { margin-top: 3mm; font: 700 9pt var(--font-print-serif); text-decoration: underline; }
 .hv-signs-resigned { margin-top: 1.5mm; }
 .hv-resigned-space td { height: 26mm; vertical-align: bottom; text-align: left; }
@@ -946,6 +946,7 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
 .loan-return-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5mm; }
 .loan-return-cell .loan-sig-img { max-height: 15mm; }
 .loan-return-date { font: 400 9pt var(--font-print-serif); }
+.loan-return-pending { font: italic 400 8.5pt var(--font-print-serif); color: #999; }
 
 .inventory-table th.loan-action-col, .inventory-table td.loan-action-col { left: 0; }
 .loan-sig-saved { border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; padding: 4px; }

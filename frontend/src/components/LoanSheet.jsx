@@ -134,6 +134,7 @@ const LOAN_MIN_ROWS = 20;
 export function LoanSheet({ no, data, returnedAt, returnSignature }) {
   const devices = data.devices || [];
   const { label } = usePrintLabels();
+  const { t } = useT();
   const pageCount = Math.max(1, Math.ceil(devices.length / LOAN_ROWS_PER_PAGE));
   const pages = Array.from({ length: pageCount }, (_, p) => devices.slice(p * LOAN_ROWS_PER_PAGE, (p + 1) * LOAN_ROWS_PER_PAGE));
   const lastPage = pages[pages.length - 1];
@@ -230,8 +231,9 @@ export function LoanSheet({ no, data, returnedAt, returnSignature }) {
                         <colgroup /><thead><tr><th className="hv-sign-title">{label('loan.sign_borrower')}</th></tr></thead>
                         <tbody>
                           <tr className="hv-sign-space">
-                            <td className="hv-center">
+                            <td className="hv-center loan-return-cell">
                               {data.signature && <img src={data.signature} alt="signature" className="loan-sig-img" />}
+                              {data.borrowed_at && <div className="loan-return-date">{formatDateTimeDisplay(data.borrowed_at)}</div>}
                             </td>
                           </tr>
                         </tbody>
@@ -246,7 +248,7 @@ export function LoanSheet({ no, data, returnedAt, returnSignature }) {
                                   {returnSignature && <img src={returnSignature} alt="signature" className="loan-sig-img" />}
                                   <div className="loan-return-date">{formatDateTimeDisplay(returnedAt)}</div>
                                 </>
-                              ) : ' '}
+                              ) : <div className="loan-return-pending">{t('loan.notReturnedYet')}</div>}
                             </td>
                           </tr>
                         </tbody>
