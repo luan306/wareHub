@@ -768,9 +768,11 @@ loans.MapPut("/{id:int}/return", async (int id, DeviceLoanReturnRequest request,
     var loan = await db.DeviceLoans.FindAsync(id);
     if (loan is null) return Results.NotFound(new { error = "Không tìm thấy phiếu" });
     if (loan.ReturnedAt is not null) return Results.Conflict(new { error = "Phiếu này đã đánh dấu trả rồi" });
+    if (string.IsNullOrWhiteSpace(request.Signature)) return Results.BadRequest(new { error = "Thiếu chữ ký người trả" });
     loan.ReturnedAt = request.ReturnedAt ?? DateTime.Now;
+    loan.ReturnSignature = request.Signature;
     await db.SaveChangesAsync();
-    return Results.Ok(new { ok = true, returned_at = loan.ReturnedAt });
+    return Results.Ok(new { ok = true, returned_at = loan.ReturnedAt, return_signature = loan.ReturnSignature });
 });
 loans.MapGet("/", async (string? search, string? status, int? page, int? pageSize, WareHubDbContext db) =>
 {
@@ -794,6 +796,7 @@ loans.MapGet("/", async (string? search, string? status, int? page, int? pageSiz
         CreatedByName = x.CreatedByName,
         Status = x.ReturnedAt != null ? "returned" : x.DueAt != null && x.DueAt < now ? "overdue" : "borrowed",
         Signature = x.Signature,
+        ReturnSignature = x.ReturnSignature,
         Data = x.Payload is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(x.Payload),
     });
     return Results.Ok(new { loans = items, total, page = currentPage, pageSize = limit, totalPages = TotalPages(total, limit) });
@@ -1570,6 +1573,7 @@ static async Task EnsureDeviceLoanTableAsync(WareHubDbContext db)
                 borrowed_at DATETIME NOT NULL,
                 due_at DATETIME NULL,
                 returned_at DATETIME NULL,
+                return_signature LONGTEXT NULL,
                 payload LONGTEXT NULL,
                 signature LONGTEXT NULL,
                 user_id INT NOT NULL,
@@ -1584,6 +1588,8 @@ static async Task EnsureDeviceLoanTableAsync(WareHubDbContext db)
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE device_loans ADD COLUMN employee_id VARCHAR(50) NULL AFTER department");
     if (!await ColumnExistsAsync(db, "device_loans", "cost_center"))
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE device_loans ADD COLUMN cost_center VARCHAR(50) NULL AFTER employee_id");
+    if (!await ColumnExistsAsync(db, "device_loans", "return_signature"))
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE device_loans ADD COLUMN return_signature LONGTEXT NULL AFTER returned_at");
 }
 static async Task EnsureEmployeeCostCenterTableAsync(WareHubDbContext db)
 {

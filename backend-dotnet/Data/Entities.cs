@@ -98,6 +98,7 @@ public sealed class DeviceLoan
     [Column("returned_at")] public DateTime? ReturnedAt { get; set; }
     [Column("payload")] public string? Payload { get; set; }
     [Column("signature")] public string? Signature { get; set; }
+    [Column("return_signature")] public string? ReturnSignature { get; set; }
     [Column("user_id")] public int UserId { get; set; }
     [Column("created_by_name")] public string? CreatedByName { get; set; }
     [Column("created_at")] public DateTime CreatedAt { get; set; }

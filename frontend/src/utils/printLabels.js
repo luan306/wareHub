@@ -40,7 +40,7 @@ export const DEFAULT_PRINT_LABELS = {
   'loan.col_model': 'Model',
   'loan.band_notes': 'NOTES — GHI CHÚ',
   'loan.sign_borrower': "BORROWER'S SIGNATURE — CHỮ KÝ NGƯỜI MƯỢN",
-  'loan.sign_return_date': 'RETURN DATE — NGÀY TRẢ',
+  'loan.sign_return_date': "RETURNER'S SIGNATURE & DATE — CHỮ KÝ & NGÀY TRẢ",
 
   // Minutes of Equipment Handover
   'handover.title_en': 'MINUTES OF EQUIPMENT HANDOVER',
@@ -140,7 +140,7 @@ export const PRINT_LABEL_SECTIONS = [
         fields: [
           { key: 'loan.band_notes', label: 'Tiêu đề ghi chú' },
           { key: 'loan.sign_borrower', label: 'Khung chữ ký người mượn' },
-          { key: 'loan.sign_return_date', label: 'Khung ngày trả' },
+          { key: 'loan.sign_return_date', label: 'Khung chữ ký & ngày trả' },
         ],
       },
     ],

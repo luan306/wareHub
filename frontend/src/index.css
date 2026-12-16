@@ -943,6 +943,10 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
 
 .loan-sig-img { max-width: 90%; max-height: 24mm; object-fit: contain; }
 
+.loan-return-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5mm; }
+.loan-return-cell .loan-sig-img { max-height: 15mm; }
+.loan-return-date { font: 400 9pt var(--font-print-serif); }
+
 .inventory-table th.loan-action-col, .inventory-table td.loan-action-col { left: 0; }
 .loan-sig-saved { border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; padding: 4px; }
 

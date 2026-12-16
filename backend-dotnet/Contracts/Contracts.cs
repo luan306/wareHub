@@ -13,7 +13,7 @@ public sealed record HandoverRequest(int? DeviceId, DateOnly? RegisterDate, stri
 public sealed record HandoverUpdateRequest(string? FullName, JsonElement? Data = null, string? No = null);
 public sealed record DeviceLoanRequest(string? BorrowerName, string? Department, string? EmployeeId, string? CostCenter, DateTime? BorrowedAt, DateTime? DueAt, string? Signature, JsonElement? Data = null, string? No = null);
 public sealed record DeviceLoanUpdateRequest(string? BorrowerName, string? Department, string? EmployeeId, string? CostCenter, DateTime? DueAt, JsonElement? Data = null);
-public sealed record DeviceLoanReturnRequest(DateTime? ReturnedAt);
+public sealed record DeviceLoanReturnRequest(DateTime? ReturnedAt, string? Signature);
 public sealed record PrintRequest([property: JsonPropertyName("deviceIds")] int[]? DeviceIds);
 public sealed record ApiKeyCreateRequest(string? Name, string[]? Scopes);
 

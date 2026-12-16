@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { LoanModal, formatDateTimeDisplay } from '../components/LoanSheet';
+import { LoanModal, ReturnSignatureModal, formatDateTimeDisplay } from '../components/LoanSheet';
 import { Pager } from '../components/Pager';
 import { useT } from '../i18n';
 import { useReconnect } from '../context/ConnectionContext';
@@ -27,6 +27,7 @@ export function Loans() {
   const [error, setError] = useState('');
   const [openItem, setOpenItem] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [returningItem, setReturningItem] = useState(null);
   const [counts, setCounts] = useState({ borrowed: 0, overdue: 0, returned: 0 });
   const [exporting, setExporting] = useState(false);
   const requestVersion = useRef(0);
@@ -66,14 +67,8 @@ export function Loans() {
 
   useReconnect(refresh);
 
-  async function handleMarkReturned(item) {
-    if (!confirm(t('lp.confirmReturn', { no: item.no }))) return;
-    try {
-      await api.put(`/loans/${item.id}/return`, {});
-      refresh();
-    } catch (err) {
-      setError(err.message);
-    }
+  function handleMarkReturned(item) {
+    setReturningItem(item);
   }
 
   async function handleDelete(item) {
@@ -221,6 +216,13 @@ export function Loans() {
       )}
       {creating && (
         <LoanModal onClose={() => { setCreating(false); refresh(); }} />
+      )}
+      {returningItem && (
+        <ReturnSignatureModal
+          item={returningItem}
+          onClose={() => setReturningItem(null)}
+          onReturned={() => { setReturningItem(null); refresh(); }}
+        />
       )}
     </div>
   );

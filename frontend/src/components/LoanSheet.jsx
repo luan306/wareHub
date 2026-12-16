@@ -131,7 +131,7 @@ function SignaturePad({ onChange }) {
 const LOAN_ROWS_PER_PAGE = 26;
 const LOAN_MIN_ROWS = 20;
 
-export function LoanSheet({ no, data, returnedAt }) {
+export function LoanSheet({ no, data, returnedAt, returnSignature }) {
   const devices = data.devices || [];
   const { label } = usePrintLabels();
   const pageCount = Math.max(1, Math.ceil(devices.length / LOAN_ROWS_PER_PAGE));
@@ -238,7 +238,18 @@ export function LoanSheet({ no, data, returnedAt }) {
                       </table>
                       <table>
                         <thead><tr><th className="hv-sign-title">{label('loan.sign_return_date')}</th></tr></thead>
-                        <tbody><tr className="hv-sign-space"><td className="hv-center">{returnedAt ? formatDateTimeDisplay(returnedAt) : ' '}</td></tr></tbody>
+                        <tbody>
+                          <tr className="hv-sign-space">
+                            <td className="hv-center loan-return-cell">
+                              {returnedAt ? (
+                                <>
+                                  {returnSignature && <img src={returnSignature} alt="signature" className="loan-sig-img" />}
+                                  <div className="loan-return-date">{formatDateTimeDisplay(returnedAt)}</div>
+                                </>
+                              ) : ' '}
+                            </td>
+                          </tr>
+                        </tbody>
                       </table>
                     </div>
                   </div>
@@ -525,7 +536,7 @@ export function LoanModal({ saved, onClose }) {
               </fieldset>
             </div>
             <div className="hv-preview">
-              <LoanSheet no={sheetNo} data={data} returnedAt={saved?.returned_at} />
+              <LoanSheet no={sheetNo} data={data} returnedAt={saved?.returned_at} returnSignature={saved?.return_signature} />
             </div>
           </div>
           <div className="modal-actions modal-footer">
@@ -545,10 +556,52 @@ export function LoanModal({ saved, onClose }) {
       </div>
       {createPortal(
         <div className="handover-print-root">
-          <LoanSheet no={sheetNo} data={data} returnedAt={saved?.returned_at} />
+          <LoanSheet no={sheetNo} data={data} returnedAt={saved?.returned_at} returnSignature={saved?.return_signature} />
         </div>,
         document.body,
       )}
     </>
+  );
+}
+
+export function ReturnSignatureModal({ item, onClose, onReturned }) {
+  const { t } = useT();
+  const [signature, setSignature] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function confirmReturn() {
+    if (!signature) { setError(t('loan.errNoReturnSignature')); return; }
+    setError(''); setBusy(true);
+    try {
+      const result = await api.put(`/loans/${item.id}/return`, { signature });
+      onReturned(result);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-card">
+        <div className="modal-header">
+          <h2 className="modal-title">{t('loan.returnTitle', { no: item.no })}</h2>
+          <button type="button" className="btn-close" aria-label={t('common.close')} onClick={onClose}>×</button>
+        </div>
+        <div className="hv-modal-body">
+          <fieldset>
+            <legend>{t('loan.group.returnSignature')}</legend>
+            <SignaturePad onChange={setSignature} />
+          </fieldset>
+        </div>
+        <div className="modal-actions modal-footer">
+          {error && <span className="hv-error">{error}</span>}
+          <button type="button" className="btn-secondary" onClick={onClose}>{t('common.close')}</button>
+          <button type="button" className="btn-primary" onClick={confirmReturn} disabled={busy}>{busy ? t('hv.saving') : t('common.save')}</button>
+        </div>
+      </div>
+    </div>
   );
 }

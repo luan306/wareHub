@@ -56,6 +56,9 @@ export const loans = {
   'loan.errNoDevice': ['Chưa chọn thiết bị cho mượn', 'No devices selected for loan'],
   'loan.errNoSignature': ['Thiếu chữ ký người mượn', "Missing borrower's signature"],
   'loan.sigClear': ['Xoá chữ ký', 'Clear signature'],
+  'loan.returnTitle': ['Xác nhận trả thiết bị — Phiếu {no}', 'Confirm device return — Slip {no}'],
+  'loan.group.returnSignature': ['Chữ ký người trả (ký khi trả)', "Returner's signature (signed when returning)"],
+  'loan.errNoReturnSignature': ['Thiếu chữ ký người trả', "Missing returner's signature"],
 
   'loan.pick.title': ['Thêm thiết bị cho mượn', 'Add device to loan'],
   'loan.pick.help': ['Tìm và thêm thiết bị cho người này mượn — có thể thêm nhiều thiết bị vào cùng 1 phiếu.', 'Find and add devices for this person to borrow — you can add several devices to the same slip.'],
