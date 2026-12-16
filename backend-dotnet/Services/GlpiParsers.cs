@@ -1,0 +1,234 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace WareHub.Api.Services;
+
+public static class GlpiParsers
+{
+    public static IReadOnlyList<JsonElement> Items(JsonElement? body)
+    {
+        if (body is not { } root) return [];
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray().ToList();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var key in new[] { "items", "data", "results", "rows" })
+                if (root.TryGetProperty(key, out var inner) && inner.ValueKind == JsonValueKind.Array)
+                    return inner.EnumerateArray().ToList();
+            return [root];
+        }
+        return [];
+    }
+
+    public static string? NameOf(JsonElement item, params string[] nestedKeys)
+    {
+        if (item.ValueKind == JsonValueKind.String) return Clean(item.GetString());
+        if (item.ValueKind != JsonValueKind.Object) return null;
+        foreach (var key in nestedKeys)
+        {
+            if (!TryGetIgnoreCase(item, key, out var nested)) continue;
+            if (nested.ValueKind == JsonValueKind.String && Clean(nested.GetString()) is { } text) return text;
+            if (nested.ValueKind == JsonValueKind.Object && DirectName(nested) is { } inner) return inner;
+        }
+        return DirectName(item);
+    }
+
+    private static string? DirectName(JsonElement obj)
+    {
+        foreach (var key in new[] { "name", "designation", "completename", "label" })
+            if (TryGetIgnoreCase(obj, key, out var value) && value.ValueKind == JsonValueKind.String && Clean(value.GetString()) is { } text)
+                return text;
+        return null;
+    }
+
+    private static bool TryGetIgnoreCase(JsonElement obj, string key, out JsonElement value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object)
+            foreach (var property in obj.EnumerateObject())
+                if (string.Equals(property.Name, key, StringComparison.OrdinalIgnoreCase)) { value = property.Value; return true; }
+        value = default;
+        return false;
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static double? NumberOf(JsonElement item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (TryGetIgnoreCase(item, key, out var direct) && ToNumber(direct) is { } n) return n;
+            foreach (var property in item.ValueKind == JsonValueKind.Object ? item.EnumerateObject() : [])
+                if (property.Value.ValueKind == JsonValueKind.Object && TryGetIgnoreCase(property.Value, key, out var nested) && ToNumber(nested) is { } m) return m;
+        }
+        return null;
+    }
+
+    private static double? ToNumber(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Number => value.GetDouble(),
+        JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
+        _ => null,
+    };
+
+    public static string? Cpu(JsonElement? body)
+    {
+        var names = Items(body)
+            .Select(i => NameOf(i, "processor", "deviceprocessor", "device"))
+            .Where(n => n is not null)
+            .Select(n => Regex.Replace(Regex.Replace(n!, @"\((R|TM|tm|r)\)", ""), @"\s+CPU\b", "", RegexOptions.IgnoreCase))
+            .Select(n => Regex.Replace(n, @"\s+", " ").Trim())
+            .Distinct()
+            .ToList();
+        return names.Count == 0 ? null : string.Join(" + ", names);
+    }
+
+    public static string? Ram(JsonElement? body)
+    {
+        var sizes = Items(body).Select(i => NumberOf(i, "size", "capacity")).Where(s => s is > 0).Select(s => s!.Value).ToList();
+        if (sizes.Count == 0)
+        {
+            var names = Items(body).Select(i => NameOf(i, "memory", "devicememory", "device")).Where(n => n is not null).Distinct().ToList();
+            return names.Count == 0 ? null : string.Join(" + ", names);
+        }
+        var totalGb = sizes.Sum() / 1024d;
+        var text = $"{Round(totalGb)}GB";
+        if (sizes.Count > 1 && sizes.Distinct().Count() == 1) text += $" ({sizes.Count} x {Round(sizes[0] / 1024d)}GB)";
+        return text;
+    }
+
+    public static string? Storage(JsonElement? body)
+    {
+        var parts = new List<string>();
+        foreach (var item in Items(body))
+        {
+            var name = NameOf(item, "hard_drive", "harddrive", "deviceharddrive", "device");
+            var capacityGb = NumberOf(item, "capacity", "size");
+            if (name is not null && Regex.IsMatch(name, @"\d\s*(GB|TB|G|T)\b", RegexOptions.IgnoreCase)) parts.Add(Regex.Replace(name, @"(\d)\s+(GB|TB)", "$1$2", RegexOptions.IgnoreCase));
+            else if (capacityGb is > 0) parts.Add(FormatStorage(capacityGb.Value, name));
+            else if (name is not null) parts.Add(name);
+        }
+        var distinct = parts.Distinct().ToList();
+        return distinct.Count == 0 ? null : string.Join(" + ", distinct);
+    }
+
+    private static string FormatStorage(double gb, string? name)
+    {
+        var size = gb >= 1000 ? $"{Round(gb / 1024d)}TB" : $"{Round(gb)}GB";
+        return string.IsNullOrWhiteSpace(name) ? size : $"{name} {size}";
+    }
+
+    private static string Round(double value) => Math.Round(value, value < 10 ? 1 : 0, MidpointRounding.AwayFromZero).ToString("0.#", CultureInfo.InvariantCulture);
+
+    private static readonly Regex IPv4 = new(@"^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$", RegexOptions.Compiled);
+    private static readonly string[] NotAnAddressKeys = ["mask", "netmask", "gateway", "subnet", "dns", "broadcast", "network", "netaddr"];
+
+    public static string? Ip(params JsonElement?[] bodies)
+    {
+        var found = new List<string>();
+        foreach (var body in bodies) if (body is { } b) CollectIps(b, "", found);
+        var unique = found.Distinct().ToList();
+        return unique.Count == 0 ? null : string.Join(", ", unique);
+    }
+
+    private static void CollectIps(JsonElement element, string key, List<string> found)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject()) CollectIps(property.Value, property.Name, found);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray()) CollectIps(item, key, found);
+                break;
+            case JsonValueKind.String:
+                var text = element.GetString()?.Trim() ?? "";
+                if (!IPv4.IsMatch(text)) break;
+                if (NotAnAddressKeys.Any(k => key.Contains(k, StringComparison.OrdinalIgnoreCase))) break;
+                if (text.StartsWith("127.") || text.StartsWith("169.254.") || text.StartsWith("255.") || text == "0.0.0.0") break;
+                found.Add(text);
+                break;
+        }
+    }
+
+    public static string? Windows(JsonElement? body)
+    {
+        var name = Items(body)
+            .Select(i => AllNames(i).FirstOrDefault(n => n.Contains("windows", StringComparison.OrdinalIgnoreCase)) ?? NameOf(i, "operatingsystem", "operating_system", "os"))
+            .FirstOrDefault(n => n is not null);
+        return name is null ? null : MapWindows(name);
+    }
+
+    public static string MapWindows(string name)
+    {
+        var pro = Regex.IsMatch(name, @"\bpro(fessional)?\b", RegexOptions.IgnoreCase);
+        if (Regex.IsMatch(name, @"windows\s*11", RegexOptions.IgnoreCase) && pro) return "Win 11 Professional";
+        if (Regex.IsMatch(name, @"windows\s*10", RegexOptions.IgnoreCase) && pro) return "Win 10 Professional";
+        return name;
+    }
+
+    public static string? Office(JsonElement? body)
+    {
+        var names = Items(body).SelectMany(AllNames).Where(n => (n.Contains("office", StringComparison.OrdinalIgnoreCase) || n.Contains("microsoft 365", StringComparison.OrdinalIgnoreCase)) && !n.Contains("teams", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (names.Count == 0) return null;
+        foreach (var name in names)
+        {
+            var m = Regex.Match(name, @"\b(365|2013|2016|2019|2021|2024)\b");
+            if (m.Success) return $"Office {m.Value}";
+        }
+        return names[0];
+    }
+
+    private static readonly string[] MsisdnKeys = ["msin", "mobile_subscriber_identification_number", "msisdn", "phone_number", "phonenumber", "number"];
+
+    public static Dictionary<int, GlpiPhoneDetails> MatchPhonesByUser(IReadOnlyList<GlpiAsset> phones, IReadOnlyList<GlpiAsset> simcards)
+    {
+        var simsByUser = simcards
+            .Where(s => !string.IsNullOrWhiteSpace(s.User?.Name))
+            .GroupBy(s => s.User!.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var phoneCountByUser = phones
+            .Where(p => !string.IsNullOrWhiteSpace(p.User?.Name))
+            .GroupBy(p => p.User!.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var result = new Dictionary<int, GlpiPhoneDetails>();
+        foreach (var phone in phones)
+        {
+            var userName = phone.User?.Name?.Trim();
+            if (string.IsNullOrWhiteSpace(userName)) continue;
+            if (!simsByUser.TryGetValue(userName, out var sims) || sims.Count != 1) continue;
+            if (!phoneCountByUser.TryGetValue(userName, out var phoneCount) || phoneCount != 1) continue;
+            var sim = sims[0];
+            var phoneNumber = MsisdnKeys.Select(sim.ExtraString).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+            result[phone.Id] = new GlpiPhoneDetails(Clean(phoneNumber), Clean(sim.Serial));
+        }
+        return result;
+    }
+
+    private static IEnumerable<string> AllNames(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (property.Value.ValueKind == JsonValueKind.String && property.Name.Equals("name", StringComparison.OrdinalIgnoreCase) && Clean(property.Value.GetString()) is { } text)
+                        yield return text;
+                    else
+                        foreach (var inner in AllNames(property.Value)) yield return inner;
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                    foreach (var inner in AllNames(item)) yield return inner;
+                break;
+        }
+    }
+
+    public static string Preview(JsonElement? body, int max = 600)
+    {
+        if (body is not { } b) return "";
+        var text = JsonSerializer.Serialize(b);
+        return text.Length <= max ? text : text[..max] + "…";
+    }
+}

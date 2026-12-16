@@ -1,0 +1,88 @@
+name: warehub
+
+x-backend: &backend
+  restart: unless-stopped
+  build:
+    context: ../backend-dotnet
+  environment:
+    ASPNETCORE_ENVIRONMENT: Production
+    ConnectionStrings__Default: "Server=mysql;Port=3306;Database=WareHub;User=root;Password=${DB_PASSWORD:?Cần đặt DB_PASSWORD trong deploy/.env};Maximum Pool Size=50"
+    Jwt__Secret: ${JWT_SECRET:?Cần đặt JWT_SECRET trong deploy/.env}
+    DefaultAdmin__User: ${DEFAULT_ADMIN_USER:-admin}
+    DefaultAdmin__Password: ${DEFAULT_ADMIN_PASSWORD:?Cần đặt DEFAULT_ADMIN_PASSWORD trong deploy/.env}
+    DefaultAdmin__FullName: ${DEFAULT_ADMIN_FULLNAME:-Quan tri vien}
+    Cors__Origins__0: ${CORS_ORIGIN:-http://localhost}
+    Maintenance__FlagFile: /data/maintenance.json
+    Ldap__Host: ${LDAP_HOST:-}
+    Ldap__Port: ${LDAP_PORT:-389}
+    Ldap__UseSsl: ${LDAP_USE_SSL:-false}
+    Ldap__BaseDn: ${LDAP_BASE_DN:-}
+    Ldap__BindUsername: ${LDAP_BIND_USERNAME:-}
+    Ldap__BindPassword: ${LDAP_BIND_PASSWORD:-}
+    Ldap__UserPrincipalSuffix: ${LDAP_USER_SUFFIX:-}
+  volumes:
+    - shared_data:/data
+  depends_on:
+    mysql:
+      condition: service_healthy
+
+x-web: &web
+  restart: unless-stopped
+  build:
+    context: ../frontend
+  volumes:
+    - ./web.conf.template:/etc/nginx/templates/default.conf.template:ro
+    - ../frontend/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: --max-connections=300
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?Cần đặt DB_PASSWORD trong deploy/.env}
+      MYSQL_DATABASE: WareHub
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend-blue:
+    <<: *backend
+    image: warehub-backend:blue
+
+  web-blue:
+    <<: *web
+    image: warehub-web:blue
+    environment:
+      BACKEND_HOST: backend-blue
+    depends_on:
+      - backend-blue
+
+  backend-green:
+    <<: *backend
+    image: warehub-backend:green
+
+  web-green:
+    <<: *web
+    image: warehub-web:green
+    environment:
+      BACKEND_HOST: backend-green
+    depends_on:
+      - backend-green
+
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./state:/etc/nginx/state:ro
+
+volumes:
+  mysql_data:
+  shared_data:

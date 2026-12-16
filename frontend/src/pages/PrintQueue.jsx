@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { usePrintQueue } from '../context/PrintQueueContext';
 import { LabelPreview } from '../components/LabelPreview';
 import { api } from '../api/client';
+import { isoToday } from '../utils/date';
 
 export function PrintQueue() {
   const { queue, removeDevice, clearQueue } = usePrintQueue();
   const [printing, setPrinting] = useState(false);
   const [error, setError] = useState('');
+  const [printDate, setPrintDate] = useState(isoToday);
 
   async function handlePrintAll() {
     setError('');
@@ -36,6 +38,15 @@ export function PrintQueue() {
 
       {error && <div className="error-box">{error}</div>}
 
+      {queue.length > 0 && (
+        <div className="print-label-form">
+          <label htmlFor="queue-print-date">Ngày in mã QR</label>
+          <div className="print-date-input">
+            <input id="queue-print-date" type="date" value={printDate} onChange={(e) => setPrintDate(e.target.value)} />
+          </div>
+        </div>
+      )}
+
       {queue.length === 0 && (
         <div className="empty-state">
           Chưa có tem nào trong hàng đợi. Sang trang "Thiết bị" để chọn thiết bị cần in.
@@ -45,14 +56,14 @@ export function PrintQueue() {
       {queue.length > 0 && (
         <div className="label-grid">
           {queue.map((d) => (
-            <QueueCard key={d.id} device={d} onRemove={() => removeDevice(d.id)} />
+            <QueueCard key={d.id} device={{ ...d, registered_at: printDate }} onRemove={() => removeDevice(d.id)} />
           ))}
         </div>
       )}
 
       <div id="print-area">
         {queue.map((d) => (
-          <LabelPreview key={d.id} device={d} printMode />
+          <LabelPreview key={d.id} device={{ ...d, registered_at: printDate }} printMode />
         ))}
       </div>
     </div>

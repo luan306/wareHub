@@ -18,7 +18,7 @@ export function QrLibrary() {
     try {
       const data = await api.get('/devices', { search, page, pageSize: 24 });
       setDevices(data.devices);
-      setTotalPages(data.totalPages);
+      setTotalPages(data.total_pages);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -40,7 +40,14 @@ export function QrLibrary() {
         headers: { Authorization: `Bearer ${token}` },
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error('Không tải được mã QR');
+      if (!response.ok) {
+        if (response.status === 401) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+          window.location.href = '/login';
+        }
+        throw new Error('Không tải được mã QR');
+      }
       return [device.id, URL.createObjectURL(await response.blob())];
     })).then((entries) => {
       setQrUrls((previous) => {
