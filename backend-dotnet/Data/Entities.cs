@@ -135,4 +135,6 @@ public sealed class Handover
     [Column("user_id")] public int UserId { get; set; }
     [Column("created_by_name")] public string? CreatedByName { get; set; }
     [Column("created_at")] public DateTime CreatedAt { get; set; }
+    [Column("glpi_synced_no")] public string? GlpiSyncedNo { get; set; }
+    [Column("glpi_synced_at")] public DateTime? GlpiSyncedAt { get; set; }
 }

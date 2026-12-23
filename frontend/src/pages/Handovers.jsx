@@ -24,6 +24,9 @@ export function Handovers() {
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
+  const [sync, setSync] = useState('pending');
+  const [syncingIds, setSyncingIds] = useState(() => new Set());
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(() => new Map());
   const [openItem, setOpenItem] = useState(null);
@@ -36,7 +39,7 @@ export function Handovers() {
     const version = ++requestVersion.current;
     setError('');
     try {
-      const data = await api.get('/handovers', { search, kind: kind || undefined, page, pageSize });
+      const data = await api.get('/handovers', { search, kind: kind || undefined, sync: sync || undefined, page, pageSize });
       if (version !== requestVersion.current) return;
       setItems(data.handovers);
       setTotal(data.total);
@@ -45,7 +48,7 @@ export function Handovers() {
     } catch (err) {
       if (version === requestVersion.current) setError(err.message);
     }
-  }, [search, kind, page, pageSize]);
+  }, [search, kind, sync, page, pageSize]);
 
   useEffect(() => {
     const timer = setTimeout(fetchItems, 250);
@@ -83,6 +86,28 @@ export function Handovers() {
     }
   }
 
+  async function syncItems(list) {
+    const targets = list.filter((item) => !syncingIds.has(item.id));
+    if (targets.length === 0) return;
+    setError(''); setNotice('');
+    setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.add(item.id)); return next; });
+    let ok = 0;
+    const errors = [];
+    for (const item of targets) {
+      try {
+        await api.post(`/handovers/${item.id}/sync-glpi`, {});
+        ok += 1;
+      } catch (err) {
+        errors.push(`${item.no}: ${err.message}`);
+      }
+    }
+    setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.delete(item.id)); return next; });
+    setSelected(new Map());
+    if (errors.length > 0) setError(t('hvp.syncPartial', { ok, fail: errors.length, errors: errors.join(' | ') }));
+    else setNotice(t('hvp.syncDone', { ok }));
+    fetchItems();
+  }
+
   function printSelected() {
     const chosen = [...selected.values()].sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
     if (chosen.length === 0) return;
@@ -99,6 +124,7 @@ export function Handovers() {
           <button className="btn-primary" type="button" onClick={printSelected} disabled={selected.size === 0}>
             {selected.size > 0 ? t('hvp.printSelected', { count: selected.size }) : t('hvp.printSelectedNone')}
           </button>
+          {selected.size > 0 && <button className="btn-secondary" type="button" onClick={() => syncItems([...selected.values()])}>{t('hvp.syncSelected', { count: selected.size })}</button>}
           {selected.size > 0 && <button className="btn-secondary" type="button" onClick={() => setSelected(new Map())}>{t('hvp.clearSelection')}</button>}
         </div>
       </div>
@@ -117,7 +143,15 @@ export function Handovers() {
           ))}
         </div>
       </div>
+      <div className="hv-kind-tabs" role="group" style={{ marginBottom: 12 }}>
+        {[['pending', 'hvp.syncTabPending'], ['synced', 'hvp.syncTabSynced'], ['', 'hvp.syncTabAll']].map(([value, key]) => (
+          <button key={value || 'all'} type="button" className={sync === value ? 'active' : ''} onClick={() => { setPage(1); setSync(value); }}>
+            {t(key)}
+          </button>
+        ))}
+      </div>
       {error && <div className="error-box">{error}</div>}
+      {notice && <div className="notice-box">{notice}</div>}
 
       <div className="inventory-table-wrap">
         <table className="data-table inventory-table">
@@ -135,6 +169,7 @@ export function Handovers() {
               <th>{t('hvp.col.model')}</th>
               <th>{t('hvp.col.by')}</th>
               <th>{t('hvp.col.savedAt')}</th>
+              <th>{t('hvp.col.glpi')}</th>
             </tr>
           </thead>
           <tbody>
@@ -144,6 +179,7 @@ export function Handovers() {
                 <td className="action-col">
                   <div className="row-actions">
                     <button type="button" className="print-now-action" onClick={() => setOpenItem(item)}>{t('hvp.openReprint')}</button>
+                    {!item.glpi_synced && <button type="button" onClick={() => syncItems([item])} disabled={syncingIds.has(item.id)}>{syncingIds.has(item.id) ? t('hvp.syncing') : t('hvp.syncNow')}</button>}
                     {isAdmin && <button type="button" onClick={() => handleDelete(item)}>{t('common.delete')}</button>}
                   </div>
                 </td>
@@ -157,10 +193,11 @@ export function Handovers() {
                 <td data-label={t('hvp.col.model')}>{item.data?.model || '—'}</td>
                 <td data-label={t('hvp.col.by')}>{item.printed_by || '—'}</td>
                 <td data-label={t('hvp.col.savedAt')}>{formatDateTime(item.created_at, locale)}</td>
+                <td data-label={t('hvp.col.glpi')}>{item.glpi_synced ? t('hvp.syncedAt', { time: formatDateTime(item.glpi_synced_at, locale) }) : '—'}</td>
               </tr>
             ))}
             {items.length === 0 && (
-              <tr><td colSpan="12" className="hv-empty-row">{search ? t('hvp.emptySearch') : t('hvp.empty')}</td></tr>
+              <tr><td colSpan="13" className="hv-empty-row">{search ? t('hvp.emptySearch') : t('hvp.empty')}</td></tr>
             )}
           </tbody>
         </table>

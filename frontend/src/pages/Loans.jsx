@@ -30,6 +30,7 @@ export function Loans() {
   const [returningItem, setReturningItem] = useState(null);
   const [counts, setCounts] = useState({ borrowed: 0, overdue: 0, returned: 0 });
   const [exporting, setExporting] = useState(false);
+  const [openingId, setOpeningId] = useState(null);
   const requestVersion = useRef(0);
 
   const fetchItems = useCallback(async () => {
@@ -41,24 +42,27 @@ export function Loans() {
       setItems(data.loans);
       setTotal(data.total);
       setTotalPages(data.total_pages);
+      if (data.counts) setCounts(data.counts);
       if (data.loans.length === 0 && page > data.total_pages) setPage(data.total_pages);
     } catch (err) {
       if (version === requestVersion.current) setError(err.message);
     }
   }, [search, status, page, pageSize]);
 
-  const fetchCounts = useCallback(async () => {
-    try {
-      const [borrowed, overdue, returned] = await Promise.all([
-        api.get('/loans', { search, status: 'borrowed', pageSize: 1 }),
-        api.get('/loans', { search, status: 'overdue', pageSize: 1 }),
-        api.get('/loans', { search, status: 'returned', pageSize: 1 }),
-      ]);
-      setCounts({ borrowed: borrowed.total, overdue: overdue.total, returned: returned.total });
-    } catch {}
-  }, [search]);
+  const refresh = fetchItems;
 
-  const refresh = useCallback(() => { fetchItems(); fetchCounts(); }, [fetchItems, fetchCounts]);
+  // Danh sách không kèm ảnh chữ ký (cho nhẹ) — lấy đầy đủ phiếu khi mở xem/in.
+  async function openLoan(item) {
+    setOpeningId(item.id);
+    setError('');
+    try {
+      setOpenItem(await api.get(`/loans/${item.id}`));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setOpeningId(null);
+    }
+  }
 
   useEffect(() => {
     const timer = setTimeout(refresh, 250);
@@ -187,7 +191,7 @@ export function Loans() {
               <tr key={item.id} className={item.status === 'overdue' ? 'loan-row-overdue' : undefined}>
                 <td className="action-col loan-action-col">
                   <div className="row-actions">
-                    <button type="button" className="print-now-action" onClick={() => setOpenItem(item)}>{t('lp.openView')}</button>
+                    <button type="button" className="print-now-action" onClick={() => openLoan(item)} disabled={openingId === item.id}>{t('lp.openView')}</button>
                     {item.status !== 'returned' && <button type="button" onClick={() => handleMarkReturned(item)}>{t('lp.markReturned')}</button>}
                     {isAdmin && <button type="button" onClick={() => handleDelete(item)}>{t('common.delete')}</button>}
                   </div>

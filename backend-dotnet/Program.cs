@@ -49,6 +49,16 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.ForwardLimit = 1;
     options.KnownNetworks.Clear();
     options.KnownProxies.Clear();
+    // Chỉ tin X-Forwarded-* khi request đến từ proxy trong mạng nội bộ (Docker/IIS/nginx cùng LAN).
+    // Nếu tin mọi nguồn, ai gọi thẳng cổng 4000 có thể đổi IP giả để vượt khoá đăng nhập theo IP.
+    var trusted = configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>()
+        ?? ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
+    foreach (var cidr in trusted)
+    {
+        var parts = cidr.Split('/');
+        if (parts.Length == 2 && System.Net.IPAddress.TryParse(parts[0], out var address) && int.TryParse(parts[1], out var prefix))
+            options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(address, prefix));
+    }
 });
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -391,7 +401,8 @@ devices.MapPut("/{id:int}", async (int id, DeviceRequest request, HttpContext co
     var after = SnapshotDevice(existing);
     var currentUser = (User)context.Items["CurrentUser"]!;
     RecordDeviceChanges(db, id, currentUser.Id, currentUser.FullName, DiffDevice(before, after));
-    await db.SaveChangesAsync();
+    try { await db.SaveChangesAsync(); }
+    catch (DbUpdateException) { return Results.Conflict(new { error = $"Mã thiết bị \"{request.Ma}\" đã tồn tại" }); }
     return Results.Ok(new { ok = true });
 }).RequireAuthorization("admin");
 devices.MapGet("/history", async (string? search, string? from, string? to, int? page, int? pageSize, WareHubDbContext db) =>
@@ -550,6 +561,7 @@ users.MapDelete("/{id:int}", async (int id, HttpContext context, WareHubDbContex
 {
     var current = (User)context.Items["CurrentUser"]!; if (current.Id == id) return Results.BadRequest(new { error = "Không thể tự xoá chính mình" });
     var user = await db.Users.FindAsync(id); if (user is null) return Results.NotFound(new { error = "Không tìm thấy người dùng" });
+    if (RequiresSuperadmin(user.Role) && current.Role != "superadmin") return Results.Forbid();
     db.Users.Remove(user);
     await db.SaveChangesAsync();
     userCache.Invalidate(id); AuditUserAction(app.Logger, context, "xoá", user.Username, ""); return Results.Ok(new { ok = true });
@@ -599,26 +611,16 @@ handovers.MapPost("/", async (HandoverRequest request, HttpContext context, Ware
     if (day.Year is < 2000 or > 2099) return Results.BadRequest(new { error = "Ngày lập biên bản không hợp lệ" });
     var device = request.DeviceId is int deviceId ? await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId) : null;
     var user = (User)context.Items["CurrentUser"]!;
+    if (request.DeviceId is not null && device is null) return Results.BadRequest(new { error = "Không tìm thấy thiết bị của phiếu" });
     var kind = HandoverKind(device?.Loai);
-    var customNo = Truncate(request.No, 12);
-    if (!string.IsNullOrWhiteSpace(customNo))
+    var fullName = Truncate(request.FullName, 100);
+    var payload = JsonPayload(request.Data);
+    return await SaveWithSlipNoAsync(db, request.No, day, NextHandoverNoAsync, no =>
     {
-        var handover = new Handover { No = customNo, Kind = kind, DeviceId = device?.Id, DeviceMa = device?.Ma, FullName = Truncate(request.FullName, 100), Payload = JsonPayload(request.Data), UserId = user.Id, CreatedByName = user.FullName };
+        var handover = new Handover { No = no, Kind = kind, DeviceId = device?.Id, DeviceMa = device?.Ma, FullName = fullName, Payload = payload, UserId = user.Id, CreatedByName = user.FullName };
         db.Handovers.Add(handover);
-        try { await db.SaveChangesAsync(); return Results.Ok(new { no = customNo, id = handover.Id }); }
-        catch (DbUpdateException) { return Results.Conflict(new { error = $"Số phiếu \"{customNo}\" đã tồn tại" }); }
-    }
-    var prefix = $"{day.Year % 100:D2}{day.Month:D2}";
-    var sequence = int.Parse((await NextHandoverNoAsync(db, day)).AsSpan(prefix.Length));
-    for (var attempt = 0; attempt < 5; attempt++)
-    {
-        var no = $"{prefix}{sequence:D3}";
-        var handover = new Handover { No = no, Kind = kind, DeviceId = device?.Id, DeviceMa = device?.Ma, FullName = Truncate(request.FullName, 100), Payload = JsonPayload(request.Data), UserId = user.Id, CreatedByName = user.FullName };
-        db.Handovers.Add(handover);
-        try { await db.SaveChangesAsync(); return Results.Ok(new { no, id = handover.Id }); }
-        catch (DbUpdateException) { db.ChangeTracker.Clear(); sequence++; }
-    }
-    return Results.Conflict(new { error = "Không cấp được số phiếu, vui lòng thử lại" });
+        return () => handover.Id;
+    });
 });
 handovers.MapPut("/{id:int}", async (int id, HandoverUpdateRequest request, WareHubDbContext db) =>
 {
@@ -656,10 +658,32 @@ handovers.MapGet("/latest", async (int device_id, string? model, WareHubDbContex
     }
     return Results.Ok(new { found = false });
 });
-handovers.MapGet("/", async (string? search, string? kind, int? page, int? pageSize, WareHubDbContext db) =>
+handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, GlpiClient glpi, CancellationToken ct) =>
+{
+    var handover = await db.Handovers.FindAsync([id], ct);
+    if (handover is null) return Results.NotFound(new { error = "Không tìm thấy phiếu" });
+    var device = handover.DeviceId is int deviceId ? await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, ct) : null;
+    if (device?.GlpiId is not int glpiId || string.IsNullOrEmpty(device.Loai))
+        return Results.BadRequest(new { error = "Thiết bị của phiếu này không có trên GLPI nên không cập nhật được" });
+    try
+    {
+        await glpi.SetDeliveryFormAsync(device.Loai, glpiId, handover.No, ct);
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+    }
+    handover.GlpiSyncedNo = handover.No;
+    handover.GlpiSyncedAt = DateTime.Now;
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { ok = true, glpi_synced_no = handover.GlpiSyncedNo, glpi_synced_at = handover.GlpiSyncedAt });
+});
+handovers.MapGet("/", async (string? search, string? kind, string? sync, int? page, int? pageSize, WareHubDbContext db) =>
 {
     search = ClampText(search, 100);
     var query = db.Handovers.AsNoTracking().AsQueryable();
+    if (sync == "synced") query = query.Where(x => x.GlpiSyncedNo != null && x.GlpiSyncedNo == x.No);
+    else if (sync == "pending") query = query.Where(x => x.GlpiSyncedNo == null || x.GlpiSyncedNo != x.No);
     if (!string.IsNullOrWhiteSpace(search))
     {
         var term = search.Trim();
@@ -676,9 +700,10 @@ handovers.MapGet("/", async (string? search, string? kind, int? page, int? pageS
         : [];
     var items = rows.Select(x => new
     {
-        x.Id, x.No, x.DeviceId, x.DeviceMa, x.FullName, x.CreatedAt,
+        x.Id, x.No, x.DeviceId, x.DeviceMa, x.FullName, x.CreatedAt, x.GlpiSyncedAt,
+        GlpiSynced = x.GlpiSyncedNo != null && x.GlpiSyncedNo == x.No,
         PrintedBy = string.IsNullOrEmpty(x.CreatedByName) ? userNames.GetValueOrDefault(x.UserId) : x.CreatedByName,
-        Data = x.Payload is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(x.Payload),
+        Data = ParseResultJson(x.Payload),
     });
     return Results.Ok(new { handovers = items, total, page = currentPage, pageSize = limit, totalPages = TotalPages(total, limit) });
 });
@@ -721,33 +746,21 @@ loans.MapPost("/", async (DeviceLoanRequest request, HttpContext context, WareHu
 {
     var borrowerName = Truncate(request.BorrowerName, 100);
     if (string.IsNullOrWhiteSpace(borrowerName)) return Results.BadRequest(new { error = "Thiếu họ tên người mượn" });
-    if (string.IsNullOrWhiteSpace(request.Signature)) return Results.BadRequest(new { error = "Thiếu chữ ký người mượn" });
+    if (SignatureError(request.Signature, "Thiếu chữ ký người mượn") is { } signatureError) return Results.BadRequest(new { error = signatureError });
     var payload = JsonPayload(request.Data);
     if (!(request.Data is { ValueKind: JsonValueKind.Object } dataValue && dataValue.TryGetProperty("devices", out var devicesEl) && devicesEl.ValueKind == JsonValueKind.Array && devicesEl.GetArrayLength() > 0))
         return Results.BadRequest(new { error = "Chưa chọn thiết bị cho mượn" });
     var borrowedAt = request.BorrowedAt ?? DateTime.Now;
     var day = DateOnly.FromDateTime(borrowedAt);
     if (day.Year is < 2000 or > 2099) return Results.BadRequest(new { error = "Thời gian mượn không hợp lệ" });
+    if (request.DueAt is { } due && due < borrowedAt) return Results.BadRequest(new { error = "Hạn trả không được trước thời gian mượn" });
     var user = (User)context.Items["CurrentUser"]!;
-    var customNo = Truncate(request.No, 12);
-    if (!string.IsNullOrWhiteSpace(customNo))
+    return await SaveWithSlipNoAsync(db, request.No, day, NextLoanNoAsync, no =>
     {
-        var loan = new DeviceLoan { No = customNo, BorrowerName = borrowerName, Department = Truncate(request.Department, 100), EmployeeId = Truncate(request.EmployeeId, 50), CostCenter = Truncate(request.CostCenter, 50), BorrowedAt = borrowedAt, DueAt = request.DueAt, Payload = payload, Signature = request.Signature, UserId = user.Id, CreatedByName = user.FullName };
-        db.DeviceLoans.Add(loan);
-        try { await db.SaveChangesAsync(); return Results.Ok(new { no = customNo, id = loan.Id }); }
-        catch (DbUpdateException) { return Results.Conflict(new { error = $"Số phiếu \"{customNo}\" đã tồn tại" }); }
-    }
-    var prefix = $"{day.Year % 100:D2}{day.Month:D2}";
-    var sequence = int.Parse((await NextLoanNoAsync(db, day)).AsSpan(prefix.Length));
-    for (var attempt = 0; attempt < 5; attempt++)
-    {
-        var no = $"{prefix}{sequence:D3}";
         var loan = new DeviceLoan { No = no, BorrowerName = borrowerName, Department = Truncate(request.Department, 100), EmployeeId = Truncate(request.EmployeeId, 50), CostCenter = Truncate(request.CostCenter, 50), BorrowedAt = borrowedAt, DueAt = request.DueAt, Payload = payload, Signature = request.Signature, UserId = user.Id, CreatedByName = user.FullName };
         db.DeviceLoans.Add(loan);
-        try { await db.SaveChangesAsync(); return Results.Ok(new { no, id = loan.Id }); }
-        catch (DbUpdateException) { db.ChangeTracker.Clear(); sequence++; }
-    }
-    return Results.Conflict(new { error = "Không cấp được số phiếu, vui lòng thử lại" });
+        return () => loan.Id;
+    });
 });
 loans.MapPut("/{id:int}", async (int id, DeviceLoanUpdateRequest request, WareHubDbContext db) =>
 {
@@ -758,6 +771,7 @@ loans.MapPut("/{id:int}", async (int id, DeviceLoanUpdateRequest request, WareHu
     loan.Department = Truncate(request.Department, 100);
     loan.EmployeeId = Truncate(request.EmployeeId, 50);
     loan.CostCenter = Truncate(request.CostCenter, 50);
+    if (request.DueAt is { } due && due < loan.BorrowedAt) return Results.BadRequest(new { error = "Hạn trả không được trước thời gian mượn" });
     loan.DueAt = request.DueAt;
     if (request.Data is not null) loan.Payload = JsonPayload(request.Data);
     await db.SaveChangesAsync();
@@ -768,8 +782,11 @@ loans.MapPut("/{id:int}/return", async (int id, DeviceLoanReturnRequest request,
     var loan = await db.DeviceLoans.FindAsync(id);
     if (loan is null) return Results.NotFound(new { error = "Không tìm thấy phiếu" });
     if (loan.ReturnedAt is not null) return Results.Conflict(new { error = "Phiếu này đã đánh dấu trả rồi" });
-    if (string.IsNullOrWhiteSpace(request.Signature)) return Results.BadRequest(new { error = "Thiếu chữ ký người trả" });
-    loan.ReturnedAt = request.ReturnedAt ?? DateTime.Now;
+    if (SignatureError(request.Signature, "Thiếu chữ ký người trả") is { } signatureError) return Results.BadRequest(new { error = signatureError });
+    var returnedAt = request.ReturnedAt ?? DateTime.Now;
+    if (returnedAt < loan.BorrowedAt) return Results.BadRequest(new { error = "Thời gian trả không được trước thời gian mượn" });
+    if (returnedAt > DateTime.Now.AddDays(1)) return Results.BadRequest(new { error = "Thời gian trả không được ở tương lai" });
+    loan.ReturnedAt = returnedAt;
     loan.ReturnSignature = request.Signature;
     await db.SaveChangesAsync();
     return Results.Ok(new { ok = true, returned_at = loan.ReturnedAt, return_signature = loan.ReturnSignature });
@@ -784,22 +801,41 @@ loans.MapGet("/", async (string? search, string? status, int? page, int? pageSiz
         query = query.Where(x => x.No.Contains(term) || x.BorrowerName.Contains(term) || (x.Department ?? "").Contains(term) || (x.EmployeeId ?? "").Contains(term) || (x.CostCenter ?? "").Contains(term) || (x.Payload ?? "").Contains(term));
     }
     var now = DateTime.Now;
+    // Đếm 3 trạng thái trong 1 truy vấn (trước đây frontend gọi thêm 3 request chỉ để lấy số đếm).
+    var counts = await query.GroupBy(_ => 1).Select(g => new
+    {
+        borrowed = g.Count(x => x.ReturnedAt == null && (x.DueAt == null || x.DueAt >= now)),
+        overdue = g.Count(x => x.ReturnedAt == null && x.DueAt != null && x.DueAt < now),
+        returned = g.Count(x => x.ReturnedAt != null),
+    }).FirstOrDefaultAsync() ?? new { borrowed = 0, overdue = 0, returned = 0 };
     if (status == "returned") query = query.Where(x => x.ReturnedAt != null);
     else if (status == "overdue") query = query.Where(x => x.ReturnedAt == null && x.DueAt != null && x.DueAt < now);
     else if (status == "borrowed") query = query.Where(x => x.ReturnedAt == null && (x.DueAt == null || x.DueAt >= now));
     var (currentPage, limit) = ParsePaging(page, pageSize, defaultSize: 30);
     var total = await query.CountAsync();
-    var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Skip((currentPage - 1) * limit).Take(limit).ToListAsync();
+    // Không SELECT 2 cột chữ ký (ảnh base64 LONGTEXT) cho danh sách — chỉ lấy khi mở phiếu qua GET /loans/{id}.
+    var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Skip((currentPage - 1) * limit).Take(limit)
+        .Select(x => new { x.Id, x.No, x.BorrowerName, x.Department, x.EmployeeId, x.CostCenter, x.BorrowedAt, x.DueAt, x.ReturnedAt, x.CreatedAt, x.CreatedByName, x.Payload })
+        .ToListAsync();
     var items = rows.Select(x => new
     {
-        x.Id, x.No, x.BorrowerName, x.Department, x.EmployeeId, x.CostCenter, x.BorrowedAt, x.DueAt, x.ReturnedAt, x.CreatedAt,
-        CreatedByName = x.CreatedByName,
-        Status = x.ReturnedAt != null ? "returned" : x.DueAt != null && x.DueAt < now ? "overdue" : "borrowed",
-        Signature = x.Signature,
-        ReturnSignature = x.ReturnSignature,
-        Data = x.Payload is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(x.Payload),
+        x.Id, x.No, x.BorrowerName, x.Department, x.EmployeeId, x.CostCenter, x.BorrowedAt, x.DueAt, x.ReturnedAt, x.CreatedAt, x.CreatedByName,
+        Status = LoanStatus(x.ReturnedAt, x.DueAt, now),
+        Data = ParseResultJson(x.Payload),
     });
-    return Results.Ok(new { loans = items, total, page = currentPage, pageSize = limit, totalPages = TotalPages(total, limit) });
+    return Results.Ok(new { loans = items, total, page = currentPage, pageSize = limit, totalPages = TotalPages(total, limit), counts });
+});
+loans.MapGet("/{id:int}", async (int id, WareHubDbContext db) =>
+{
+    var x = await db.DeviceLoans.AsNoTracking().SingleOrDefaultAsync(l => l.Id == id);
+    if (x is null) return Results.NotFound(new { error = "Không tìm thấy phiếu" });
+    return Results.Ok(new
+    {
+        x.Id, x.No, x.BorrowerName, x.Department, x.EmployeeId, x.CostCenter, x.BorrowedAt, x.DueAt, x.ReturnedAt, x.CreatedAt, x.CreatedByName,
+        Status = LoanStatus(x.ReturnedAt, x.DueAt, DateTime.Now),
+        x.Signature, x.ReturnSignature,
+        Data = ParseResultJson(x.Payload),
+    });
 });
 loans.MapDelete("/{id:int}", async (int id, WareHubDbContext db) =>
 {
@@ -1364,32 +1400,62 @@ static void RecordDeviceChanges(WareHubDbContext db, int deviceId, int userId, s
 static string? ClipHistory(string? value) => value is { Length: > 255 } ? value[..255] : value;
 static (int Page, int Limit) ParsePaging(int? page, int? pageSize, int defaultSize) => (Math.Max(page ?? 1, 1), Math.Clamp(pageSize ?? defaultSize, 1, 100));
 static int TotalPages(int total, int limit) => Math.Max((int)Math.Ceiling(total / (double)limit), 1);
-static string? JsonPayload(JsonElement? data) =>
-    data is { ValueKind: JsonValueKind.Object } value && value.GetRawText().Length <= 16_000 ? value.GetRawText() : null;
-static string HandoverKind(string? loai) => loai is "phone" or "tablet" ? "mobile" : "computer";
-static async Task<string> NextHandoverNoAsync(WareHubDbContext db, DateOnly day)
+// Quá giới hạn thì báo lỗi 413 (middleware trả "Dữ liệu gửi lên quá lớn"), không âm thầm lưu null làm mất nội dung phiếu.
+static string? JsonPayload(JsonElement? data)
 {
-    var prefix = $"{day.Year % 100:D2}{day.Month:D2}";
-    var nos = await db.Handovers.AsNoTracking().Where(x => x.No.StartsWith(prefix)).Select(x => x.No).ToListAsync();
-    var maxSequence = nos
-        .Select(no => int.TryParse(no.AsSpan(prefix.Length), out var n) ? n : (int?)null)
-        .Where(n => n is not null)
-        .Select(n => n!.Value)
-        .DefaultIfEmpty(0)
-        .Max();
+    if (data is not { ValueKind: JsonValueKind.Object } value) return null;
+    var raw = value.GetRawText();
+    return raw.Length <= 64_000 ? raw : throw new BadHttpRequestException("Payload quá lớn", StatusCodes.Status413PayloadTooLarge);
+}
+static string LoanStatus(DateTime? returnedAt, DateTime? dueAt, DateTime now) =>
+    returnedAt != null ? "returned" : dueAt != null && dueAt < now ? "overdue" : "borrowed";
+static string HandoverKind(string? loai) => loai is "phone" or "tablet" ? "mobile" : "computer";
+static string SlipPrefix(DateOnly day) => $"{day.Year % 100:D2}{day.Month:D2}";
+static Task<string> NextHandoverNoAsync(WareHubDbContext db, DateOnly day) => NextSlipNoAsync(db.Handovers.Select(x => x.No), day);
+static Task<string> NextLoanNoAsync(WareHubDbContext db, DateOnly day) => NextSlipNoAsync(db.DeviceLoans.Select(x => x.No), day);
+static async Task<string> NextSlipNoAsync(IQueryable<string> numbers, DateOnly day)
+{
+    var prefix = SlipPrefix(day);
+    var nos = await numbers.Where(no => no.StartsWith(prefix)).ToListAsync();
+    var maxSequence = 0;
+    foreach (var no in nos)
+        if (int.TryParse(no.AsSpan(prefix.Length), out var n) && n > maxSequence) maxSequence = n;
     return $"{prefix}{maxSequence + 1:D3}";
 }
-static async Task<string> NextLoanNoAsync(WareHubDbContext db, DateOnly day)
+// Lưu phiếu mới: nếu người dùng tự nhập số thì dùng đúng số đó (trùng → 409);
+// nếu không thì cấp số tự động YYMMnnn, đụng số do người khác vừa lưu cùng lúc thì thử số kế tiếp.
+// addEntity thêm entity vào DbContext với số đã cho và trả về hàm đọc Id sau khi lưu.
+static async Task<IResult> SaveWithSlipNoAsync(WareHubDbContext db, string? requestedNo, DateOnly day, Func<WareHubDbContext, DateOnly, Task<string>> nextNo, Func<string, Func<int>> addEntity)
 {
-    var prefix = $"{day.Year % 100:D2}{day.Month:D2}";
-    var nos = await db.DeviceLoans.AsNoTracking().Where(x => x.No.StartsWith(prefix)).Select(x => x.No).ToListAsync();
-    var maxSequence = nos
-        .Select(no => int.TryParse(no.AsSpan(prefix.Length), out var n) ? n : (int?)null)
-        .Where(n => n is not null)
-        .Select(n => n!.Value)
-        .DefaultIfEmpty(0)
-        .Max();
-    return $"{prefix}{maxSequence + 1:D3}";
+    var customNo = Truncate(requestedNo, 12)?.Trim();
+    if (!string.IsNullOrEmpty(customNo))
+    {
+        var getId = addEntity(customNo);
+        try { await db.SaveChangesAsync(); return Results.Ok(new { no = customNo, id = getId() }); }
+        catch (DbUpdateException) { return Results.Conflict(new { error = $"Số phiếu \"{customNo}\" đã tồn tại" }); }
+    }
+    var prefix = SlipPrefix(day);
+    var sequence = int.Parse((await nextNo(db, day)).AsSpan(prefix.Length));
+    for (var attempt = 0; attempt < 5; attempt++, sequence++)
+    {
+        var no = $"{prefix}{sequence:D3}";
+        var getId = addEntity(no);
+        try { await db.SaveChangesAsync(); return Results.Ok(new { no, id = getId() }); }
+        catch (DbUpdateException) { db.ChangeTracker.Clear(); }
+    }
+    return Results.Conflict(new { error = "Không cấp được số phiếu, vui lòng thử lại" });
+}
+// Chữ ký lấy từ SignaturePad (canvas.toDataURL('image/png')). Chỉ nhận đúng dạng đó để chuỗi lạ
+// (URL ngoài, javascript:, SVG chứa script…) không bao giờ được đưa vào <img src> khi in phiếu.
+static string? SignatureError(string? signature, string missingMessage)
+{
+    const string prefix = "data:image/png;base64,";
+    if (string.IsNullOrWhiteSpace(signature)) return missingMessage;
+    if (signature.Length > 500_000) return "Ảnh chữ ký quá lớn";
+    if (!signature.StartsWith(prefix, StringComparison.Ordinal)) return "Chữ ký không hợp lệ";
+    var body = signature.AsSpan(prefix.Length);
+    var buffer = new byte[body.Length];
+    return Convert.TryFromBase64Chars(body, buffer, out _) ? null : "Chữ ký không hợp lệ";
 }
 static string LogSafe(string? value) => value is null ? "" : new string(value.Where(c => !char.IsControl(c)).Take(100).ToArray());
 static string? ClampText(string? value, int max) => value is not null && value.Length > max ? value[..max] : value;
@@ -1708,6 +1774,8 @@ static async Task EnsureHistoryActorNameColumnsAsync(WareHubDbContext db)
         await db.Database.ExecuteSqlRawAsync("ALTER TABLE handovers ADD COLUMN created_by_name VARCHAR(100) NULL");
         await db.Database.ExecuteSqlRawAsync("UPDATE handovers h JOIN users u ON u.Id = h.user_id SET h.created_by_name = u.full_name WHERE h.created_by_name IS NULL");
     }
+    if (!await ColumnExistsAsync(db, "handovers", "glpi_synced_no"))
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE handovers ADD COLUMN glpi_synced_no VARCHAR(12) NULL, ADD COLUMN glpi_synced_at DATETIME NULL");
 }
 static async Task EnsureApiKeyTableAsync(WareHubDbContext db)
 {

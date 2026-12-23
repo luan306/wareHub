@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { usePrintQueue } from '../context/PrintQueueContext';
 import { useT, LanguageSwitch } from '../i18n';
@@ -153,7 +153,9 @@ export function Layout() {
           </div>
         </header>
         <div className="content">
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
         </div>
       </main>
     </div>

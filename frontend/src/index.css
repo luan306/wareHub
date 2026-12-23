@@ -730,7 +730,7 @@ td.preview-qr-cell { height: 125px; padding: 1px; vertical-align: middle; backgr
 .hv-sign-title { font: 700 10pt var(--font-print-serif); letter-spacing: .3px; }
 .hv-signs thead th { font: 400 8.6pt var(--font-print-serif); }
 .hv-signs thead .hv-sign-title { font: 700 10pt var(--font-print-serif); }
-.hv-sign-space td { height: 26mm; border: 1px dashed #999 !important; }
+.hv-sign-space td { height: 26mm; }
 .hv-resigned { margin-top: 3mm; font: 700 9pt var(--font-print-serif); text-decoration: underline; }
 .hv-signs-resigned { margin-top: 1.5mm; }
 .hv-resigned-space td { height: 26mm; vertical-align: bottom; text-align: left; }

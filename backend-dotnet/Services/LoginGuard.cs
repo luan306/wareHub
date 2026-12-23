@@ -6,6 +6,9 @@ public sealed class LoginGuard
 {
     private const int MaxFailuresPerPair = 5;
     private const int MaxFailuresPerIp = 30;
+    // Khoá theo riêng tên đăng nhập (mọi IP cộng dồn) để chặn dò mật khẩu bằng cách xoay vòng IP.
+    // Ngưỡng cao hơn khoá theo cặp để người dùng thật gõ sai vài lần không bị ảnh hưởng.
+    private const int MaxFailuresPerUser = 20;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan BaseLock = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MaxLock = TimeSpan.FromHours(1);
@@ -27,12 +30,13 @@ public sealed class LoginGuard
 
     private static string PairKey(string ip, string username) => $"p|{ip}|{username.Trim().ToLowerInvariant()}";
     private static string IpKey(string ip) => $"i|{ip}";
+    private static string UserKey(string username) => $"u|{username.Trim().ToLowerInvariant()}";
 
     public TimeSpan? RemainingLock(string ip, string username)
     {
         var now = _now();
         TimeSpan? worst = null;
-        foreach (var key in new[] { PairKey(ip, username), IpKey(ip) })
+        foreach (var key in new[] { PairKey(ip, username), IpKey(ip), UserKey(username) })
         {
             if (_entries.TryGetValue(key, out var entry))
                 lock (entry)
@@ -46,9 +50,14 @@ public sealed class LoginGuard
         if (_entries.Count > MaxEntries) Prune();
         Bump(PairKey(ip, username), MaxFailuresPerPair);
         Bump(IpKey(ip), MaxFailuresPerIp);
+        Bump(UserKey(username), MaxFailuresPerUser);
     }
 
-    public void RecordSuccess(string ip, string username) => _entries.TryRemove(PairKey(ip, username), out _);
+    public void RecordSuccess(string ip, string username)
+    {
+        _entries.TryRemove(PairKey(ip, username), out _);
+        _entries.TryRemove(UserKey(username), out _);
+    }
 
     private void Bump(string key, int limit)
     {

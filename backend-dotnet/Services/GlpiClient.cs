@@ -145,7 +145,10 @@ public sealed partial class GlpiClient(HttpClient http, IOptions<GlpiOptions> op
 
     public Task<List<GlpiAsset>> GetPrintersAsync(CancellationToken ct = default) => GetAssetsAsync(_options.PrinterEndpoint, "máy in", ct);
 
-    public async Task<List<GlpiAsset>> GetTabletsAsync(CancellationToken ct = default)
+    public async Task<List<GlpiAsset>> GetTabletsAsync(CancellationToken ct = default) =>
+        await GetAssetsAsync(await ResolveTabletEndpointAsync(ct), "máy tính bảng", ct);
+
+    private async Task<string> ResolveTabletEndpointAsync(CancellationToken ct)
     {
         var endpoint = Blank(_options.TabletEndpoint);
         if (endpoint is null)
@@ -165,7 +168,7 @@ public sealed partial class GlpiClient(HttpClient http, IOptions<GlpiOptions> op
             var path = found.Value;
             endpoint = path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? path : prefix + path;
         }
-        return await GetAssetsAsync(endpoint, "máy tính bảng", ct);
+        return endpoint;
     }
 
     public async Task<List<GlpiAsset>> GetSimcardsAsync(CancellationToken ct = default)
