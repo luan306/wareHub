@@ -667,7 +667,7 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
         return Results.BadRequest(new { error = "Thiết bị của phiếu này không có trên GLPI nên không cập nhật được" });
     try
     {
-        await glpi.SetDeliveryFormAsync(device.Loai, glpiId, handover.No, ct);
+        await glpi.SetDeliveryFormAsync(device.Loai, glpiId, device.Ma, handover.No, ct);
     }
     catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
     {

@@ -17,42 +17,84 @@ public sealed partial class GlpiClient
         _ => throw new InvalidOperationException($"Loại thiết bị \"{loai}\" chưa hỗ trợ cập nhật lên GLPI."),
     };
 
-    public async Task SetDeliveryFormAsync(string loai, int glpiId, string no, CancellationToken ct = default)
+    // Ghi số phiếu vào "Delivery form" (Thông tin tài chính) của đúng thiết bị có số seri `serial`.
+    // Trước khi ghi, đọc lại thiết bị trên GLPI và đối chiếu số seri để không ghi nhầm sang máy khác.
+    public async Task SetDeliveryFormAsync(string loai, int glpiId, string serial, string no, CancellationToken ct = default)
     {
         if (!IsConfigured)
             throw new InvalidOperationException("Chưa cấu hình kết nối GLPI (thiếu BaseUrl/ClientId/Username/Password trong appsettings).");
 
         var endpoint = await ResolveAssetEndpointAsync(loai, ct);
-        var payload = JsonSerializer.Serialize(new Dictionary<string, object> { [_options.DeliveryFormProperty] = new Dictionary<string, string> { [_options.DeliveryFormField] = no } });
-        var usedFreshToken = false;
-        for (var attempt = 1; ; attempt++)
+        var assetUrl = $"{_options.BaseUrl}{endpoint}/{glpiId}";
+
+        var (assetStatus, assetBody) = await SendAsync(HttpMethod.Get, assetUrl, null, ct);
+        if (assetStatus == HttpStatusCode.NotFound)
+            throw new InvalidOperationException("Không thấy thiết bị này trên GLPI (có thể đã bị xóa hoặc đổi ID).");
+        if (!IsSuccess(assetStatus))
+            throw Failure(assetStatus, assetUrl, assetBody);
+        var glpiSerial = ReadSerial(assetBody);
+        if (glpiSerial is not null && !string.Equals(glpiSerial.Trim(), serial.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Số seri trên GLPI ({glpiSerial}) khác số seri thiết bị ({serial}). Hãy đồng bộ lại thiết bị từ GLPI rồi thử lại, hệ thống không ghi nhầm sang máy khác.");
+
+        // Infocom là mục con của thiết bị: {endpoint}/{id}/Infocom
+        var infocomUrl = $"{assetUrl}/Infocom";
+        var payload = JsonSerializer.Serialize(new Dictionary<string, string> { [_options.DeliveryFormField] = no });
+        HttpStatusCode status = default;
+        string body = "";
+        foreach (var method in new[] { HttpMethod.Patch, HttpMethod.Put, HttpMethod.Post })
+        {
+            (status, body) = await SendAsync(method, infocomUrl, payload, ct);
+            if (IsSuccess(status)) return;
+            // 404/405/501: phương thức này không dùng được cho mục con (hoặc chưa có bản ghi tài chính) → thử cách kế tiếp
+            if (status is not (HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)) break;
+        }
+        throw Failure(status, infocomUrl, body);
+    }
+
+    private static bool IsSuccess(HttpStatusCode status) => (int)status is >= 200 and < 300;
+
+    private static string? ReadSerial(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("serial", out var value) && value.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(value.GetString()) ? value.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private InvalidOperationException Failure(HttpStatusCode status, string url, string body)
+    {
+        logger.LogError("GLPI {Method} thất bại ({Status}) tại {Url}: {Body}", "ghi", status, url, body.Length > 1000 ? body[..1000] : body);
+        var hint = status switch
+        {
+            HttpStatusCode.Forbidden => "Tài khoản API GLPI không có quyền sửa thiết bị.",
+            HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => "GLPI không cho ghi mục Thông tin tài chính của thiết bị này bằng API.",
+            _ => $"Kiểm tra Glpi:DeliveryFormField (\"{_options.DeliveryFormField}\") có khớp tên trường của GLPI.",
+        };
+        var detail = body.Length > 200 ? body[..200] : body;
+        return new InvalidOperationException($"GLPI từ chối cập nhật (HTTP {(int)status}). {hint}{(string.IsNullOrWhiteSpace(detail) ? "" : $" Phản hồi: {detail}")}");
+    }
+
+    private async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string url, string? json, CancellationToken ct)
+    {
+        for (var usedFreshToken = false; ; usedFreshToken = true)
         {
             var token = await GetAccessTokenAsync(ct);
-            using var request = new HttpRequestMessage(HttpMethod.Patch, $"{_options.BaseUrl}{endpoint}/{glpiId}")
-            {
-                Content = new StringContent(payload, Encoding.UTF8, "application/json"),
-            };
+            using var request = new HttpRequestMessage(method, url);
+            if (json is not null) request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
             using var response = await http.SendAsync(request, ct);
             if (response.StatusCode == HttpStatusCode.Unauthorized && !usedFreshToken)
             {
-                usedFreshToken = true;
                 InvalidateToken();
                 continue;
             }
-            if (response.IsSuccessStatusCode) return;
-
-            var body = await response.Content.ReadAsStringAsync(ct);
-            logger.LogError("GLPI cập nhật {Endpoint}/{Id} thất bại ({Status}): {Body}", endpoint, glpiId, response.StatusCode, body);
-            var hint = response.StatusCode switch
-            {
-                HttpStatusCode.Forbidden => "Tài khoản API GLPI không có quyền sửa thiết bị.",
-                HttpStatusCode.NotFound => "Không thấy thiết bị này trên GLPI (có thể đã bị xóa).",
-                _ => $"Kiểm tra Glpi:DeliveryFormProperty (\"{_options.DeliveryFormProperty}\") và Glpi:DeliveryFormField (\"{_options.DeliveryFormField}\") có khớp API của GLPI (mục Delivery form ở tab Thông tin tài chính).",
-            };
-            throw new InvalidOperationException($"GLPI từ chối cập nhật (HTTP {(int)response.StatusCode}). {hint}");
+            return (response.StatusCode, await response.Content.ReadAsStringAsync(ct));
         }
     }
 }

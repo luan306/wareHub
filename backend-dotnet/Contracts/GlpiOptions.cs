@@ -32,7 +32,6 @@ public sealed class GlpiOptions
 
     public string? SimcardListEndpoint { get; set; }
 
-    public string DeliveryFormProperty { get; set; } = "infocom";
     public string DeliveryFormField { get; set; } = "delivery_number";
 
     public bool SyncDetails { get; set; } = true;
