@@ -185,7 +185,7 @@ export function Handovers() {
                 <td className="action-col">
                   <div className="row-actions">
                     <button type="button" className="print-now-action" onClick={() => setOpenItem(item)}>{t('hvp.openReprint')}</button>
-                    {!item.glpi_synced && <button type="button" onClick={() => syncItems([item])} disabled={syncingIds.has(item.id)}>{syncingIds.has(item.id) ? t('hvp.syncing') : t('hvp.syncNow')}</button>}
+                    {(!item.glpi_synced || item.data?.attachments?.length > 0 || item.data?.monitors?.length > 0) && <button type="button" onClick={() => syncItems([item])} disabled={syncingIds.has(item.id)}>{syncingIds.has(item.id) ? t('hvp.syncing') : t('hvp.syncNow')}</button>}
                     {isAdmin && <button type="button" onClick={() => handleDelete(item)}>{t('common.delete')}</button>}
                   </div>
                 </td>

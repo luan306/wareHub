@@ -665,6 +665,10 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
     var device = handover.DeviceId is int deviceId ? await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, ct) : null;
     if (device?.GlpiId is not int glpiId || string.IsNullOrEmpty(device.Loai))
         return Results.BadRequest(new { error = "Thiết bị của phiếu này không có trên GLPI nên không cập nhật được" });
+    // Thiết bị đính kèm + màn hình trong phiếu cũng được ghi cùng số phiếu.
+    var extraIds = HandoverExtraDeviceIds(handover.Payload, device.Id);
+    var extras = extraIds.Count == 0 ? [] : await db.Devices.AsNoTracking().Where(x => extraIds.Contains(x.Id)).ToListAsync(ct);
+    var skipped = extras.Where(x => x.GlpiId is null || string.IsNullOrEmpty(x.Loai)).Select(x => x.Ma).ToList();
     try
     {
         await glpi.SetDeliveryFormAsync(device.Loai, glpiId, device.Ma, handover.No, ct);
@@ -673,10 +677,19 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
     {
         return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
     }
+    var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+    var writable = extras.Where(x => x.GlpiId is not null && !string.IsNullOrEmpty(x.Loai)).ToList();
+    await Parallel.ForEachAsync(writable, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (extra, token) =>
+    {
+        try { await glpi.SetDeliveryFormAsync(extra.Loai, extra.GlpiId!.Value, extra.Ma, handover.No, token); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException) { failures.Add($"{extra.Ma}: {ex.Message}"); }
+    });
+    if (!failures.IsEmpty)
+        return Results.Json(new { error = $"Đã ghi thiết bị chính nhưng lỗi {failures.Count} thiết bị đính kèm — {string.Join(" | ", failures)}" }, statusCode: StatusCodes.Status502BadGateway);
     handover.GlpiSyncedNo = handover.No;
     handover.GlpiSyncedAt = DateTime.Now;
     await db.SaveChangesAsync(ct);
-    return Results.Ok(new { ok = true, glpi_synced_no = handover.GlpiSyncedNo, glpi_synced_at = handover.GlpiSyncedAt });
+    return Results.Ok(new { ok = true, glpi_synced_no = handover.GlpiSyncedNo, glpi_synced_at = handover.GlpiSyncedAt, extra_synced = writable.Count, skipped });
 });
 handovers.MapGet("/", async (string? search, string? kind, string? sync, int? page, int? pageSize, WareHubDbContext db) =>
 {
@@ -1345,6 +1358,18 @@ static async Task PersistGlpiSyncRunAsync(IServiceScopeFactory scopes, DateTimeO
     {
         logger.LogError(ex, "Không ghi được lịch sử đồng bộ GLPI");
     }
+}
+// Id các thiết bị đính kèm (attachments) và màn hình (monitors) lưu trong payload phiếu bàn giao.
+static HashSet<int> HandoverExtraDeviceIds(string? payloadJson, int mainDeviceId)
+{
+    var ids = new HashSet<int>();
+    if (ParseResultJson(payloadJson) is not JsonElement { ValueKind: JsonValueKind.Object } payload) return ids;
+    foreach (var listName in (ReadOnlySpan<string>)["attachments", "monitors"])
+        if (payload.TryGetProperty(listName, out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var entry in list.EnumerateArray())
+                if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt32(out var id) && id != mainDeviceId)
+                    ids.Add(id);
+    return ids;
 }
 static object? ParseResultJson(string? json)
 {
