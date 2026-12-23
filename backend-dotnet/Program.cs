@@ -421,6 +421,7 @@ devices.MapGet("/history", async (string? search, string? from, string? to, int?
 }).RequireAuthorization("admin");
 devices.MapGet("/glpi-probe", (int id, HttpContext context, GlpiClient glpi) => GlpiProbeAsync(glpi, () => glpi.ProbeComputerAsync(id, context.RequestAborted))).RequireAuthorization("admin");
 devices.MapGet("/glpi-probe-simcards", (GlpiClient glpi, CancellationToken ct) => GlpiProbeAsync(glpi, () => glpi.ProbeSimcardsAsync(ct))).RequireAuthorization("admin");
+devices.MapGet("/glpi-probe-legacy", (string loai, int id, GlpiClient glpi, CancellationToken ct) => GlpiProbeAsync(glpi, () => glpi.ProbeLegacyAsync(loai, id, ct))).RequireAuthorization("admin");
 devices.MapGet("/glpi-probe-paths", (string? q, GlpiClient glpi, CancellationToken ct) => GlpiProbeAsync(glpi, () => glpi.ProbeSpecPathsAsync(q, ct))).RequireAuthorization("admin");
 devices.MapGet("/glpi-probe-types", (GlpiClient glpi, CancellationToken ct) => GlpiProbeAsync(glpi, async () =>
 {

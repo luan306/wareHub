@@ -54,6 +54,41 @@ public sealed partial class GlpiClient
         }
     }
 
+    // Chẩn đoán (chỉ đọc): mở phiên API cũ, đọc thiết bị và mục Infocom của nó, báo kết quả từng bước.
+    public async Task<object> ProbeLegacyAsync(string loai, int glpiId, CancellationToken ct)
+    {
+        var api = LegacyApiUrl();
+        var steps = new List<object>();
+        object Result() => new { legacy_url = api, app_token_configured = Blank(_options.LegacyAppToken) is not null, user_token_configured = Blank(_options.LegacyUserToken) is not null, steps };
+        static string Snip(string body) => body.Length > 400 ? body[..400] : body;
+
+        string endpoint;
+        try { endpoint = await ResolveAssetEndpointAsync(loai, ct); }
+        catch (InvalidOperationException ex) { steps.Add(new { step = "endpoint", ok = false, message = ex.Message }); return Result(); }
+        var itemtype = CustomAssetItemtype(endpoint);
+        steps.Add(new { step = "endpoint", ok = true, message = $"{endpoint} → itemtype {itemtype ?? "(loại có sẵn, không cần API cũ)"}" });
+        itemtype ??= endpoint.TrimEnd('/').Split('/')[^1];
+
+        string sessionToken;
+        try { sessionToken = await LegacyInitSessionAsync(api, ct); steps.Add(new { step = "initSession", ok = true, message = "Mở phiên API cũ thành công" }); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException) { steps.Add(new { step = "initSession", ok = false, message = ex.Message }); return Result(); }
+        try
+        {
+            var encodedType = Uri.EscapeDataString(itemtype);
+            var (itemStatus, itemBody) = await LegacySendAsync(HttpMethod.Get, $"{api}/{encodedType}/{glpiId}", sessionToken, null, ct);
+            steps.Add(new { step = "read_item", ok = IsSuccess(itemStatus), http = (int)itemStatus, response = Snip(itemBody) });
+            var (infoStatus, infoBody) = await LegacySendAsync(HttpMethod.Get, $"{api}/{encodedType}/{glpiId}/Infocom", sessionToken, null, ct);
+            steps.Add(new { step = "read_infocom", ok = IsSuccess(infoStatus), http = (int)infoStatus, response = Snip(infoBody) });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { steps.Add(new { step = "read", ok = false, message = ex.Message }); }
+        finally
+        {
+            try { await LegacySendAsync(HttpMethod.Get, $"{api}/killSession", sessionToken, null, CancellationToken.None); }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
+        }
+        return Result();
+    }
+
     private async Task<string> LegacyInitSessionAsync(string api, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{api}/initSession");
