@@ -34,6 +34,13 @@ public sealed class GlpiOptions
 
     public string DeliveryFormField { get; set; } = "delivery_number";
 
+    // API cũ (apirest.php), dùng để ghi Delivery form cho tài sản tự định nghĩa (máy tính bảng...).
+    // Bỏ trống LegacyApiUrl thì tự suy từ BaseUrl (".../api.php" → ".../apirest.php").
+    // Không có LegacyUserToken thì đăng nhập bằng Username/Password ở trên.
+    public string? LegacyApiUrl { get; set; }
+    public string? LegacyAppToken { get; set; }
+    public string? LegacyUserToken { get; set; }
+
     public bool SyncDetails { get; set; } = true;
 
     public int DetailConcurrency { get; set; } = 6;

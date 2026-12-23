@@ -27,6 +27,7 @@ export function Handovers() {
   const [sync, setSync] = useState('pending');
   const [syncingIds, setSyncingIds] = useState(() => new Set());
   const [notice, setNotice] = useState('');
+  const [syncReport, setSyncReport] = useState([]);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(() => new Map());
   const [openItem, setOpenItem] = useState(null);
@@ -89,11 +90,12 @@ export function Handovers() {
   async function syncItems(list) {
     const targets = list.filter((item) => !syncingIds.has(item.id));
     if (targets.length === 0) return;
-    setError(''); setNotice('');
+    setError(''); setNotice(''); setSyncReport([]);
     setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.add(item.id)); return next; });
     let ok = 0;
     const errors = [];
     const skipped = [];
+    const reports = [];
     const CONCURRENCY = 3;
     let cursor = 0;
     const worker = async () => {
@@ -103,6 +105,7 @@ export function Handovers() {
           const result = await api.post(`/handovers/${item.id}/sync-glpi`, {});
           ok += 1;
           if (result?.skipped?.length) skipped.push(...result.skipped);
+          reports.push({ no: item.no, devices: result?.devices || [], skipped: result?.skipped || [] });
         } catch (err) {
           errors.push(`${item.no}: ${err.message}`);
         }
@@ -114,6 +117,7 @@ export function Handovers() {
     const skippedText = skipped.length > 0 ? t('hvp.syncSkipped', { codes: skipped.join(', ') }) : '';
     if (errors.length > 0) setError(t('hvp.syncPartial', { ok, fail: errors.length, errors: errors.join(' | ') }) + skippedText);
     else setNotice(t('hvp.syncDone', { ok }) + skippedText);
+    setSyncReport(reports.sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true })));
     fetchItems();
   }
 
@@ -161,6 +165,21 @@ export function Handovers() {
       </div>
       {error && <div className="error-box">{error}</div>}
       {notice && <div className="notice-box">{notice}</div>}
+      {syncReport.length > 0 && (
+        <div className="notice-box">
+          <strong>{t('hvp.syncRepTitle')}</strong>
+          <ul style={{ margin: '6px 0 8px', paddingLeft: 20 }}>
+            {syncReport.map((report) => (
+              <li key={report.no}>
+                <strong>{report.no}</strong>:{' '}
+                {report.devices.map((d) => `✓ ${d.ma} (${t(`loai.${d.loai}`)}) — ${d.glpi_serial ? t('hvp.syncRepMatch') : t('hvp.syncRepNoSerial')}`).join('; ')}
+                {report.skipped.length > 0 && `; ⚠ ${t('hvp.syncRepSkipped', { codes: report.skipped.join(', ') })}`}
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn-secondary" onClick={() => setSyncReport([])}>{t('hvp.syncRepClose')}</button>
+        </div>
+      )}
 
       <div className="inventory-table-wrap">
         <table className="data-table inventory-table">

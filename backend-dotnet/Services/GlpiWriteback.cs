@@ -17,19 +17,20 @@ public sealed partial class GlpiClient
         _ => throw new InvalidOperationException($"Loại thiết bị \"{loai}\" chưa hỗ trợ cập nhật lên GLPI."),
     };
 
-    // API GLPI chỉ có mục con Infocom cho loại tài sản có sẵn (Computer/Phone/Monitor/Printer...),
-    // không có cho tài sản tự định nghĩa (/Assets/Custom/...), ví dụ máy tính bảng.
+    // Loại thiết bị nào ghi được Delivery form lên GLPI.
     public async Task<bool> CanWriteDeliveryFormAsync(string? loai, CancellationToken ct = default)
     {
         if (loai is not ("laptop" or "desktop" or "phone" or "pda" or "monitor" or "printer" or "tablet")) return false;
         if (loai != "tablet") return true;
-        try { return !(await ResolveTabletEndpointAsync(ct)).Contains("/Assets/Custom/", StringComparison.OrdinalIgnoreCase); }
+        // Máy tính bảng là tài sản tự định nghĩa → ghi qua API cũ (apirest.php).
+        try { await ResolveTabletEndpointAsync(ct); return true; }
         catch (InvalidOperationException) { return false; }
     }
 
     // Ghi số phiếu vào "Delivery form" (Thông tin tài chính) của đúng thiết bị có số seri `serial`.
     // Trước khi ghi, đọc lại thiết bị trên GLPI và đối chiếu số seri để không ghi nhầm sang máy khác.
-    public async Task SetDeliveryFormAsync(string loai, int glpiId, string serial, string no, CancellationToken ct = default)
+    // Trả về số seri đọc được trên GLPI (đã khớp với `serial`), hoặc null nếu GLPI không có seri để đối chiếu.
+    public async Task<string?> SetDeliveryFormAsync(string loai, int glpiId, string serial, string no, CancellationToken ct = default)
     {
         if (!IsConfigured)
             throw new InvalidOperationException("Chưa cấu hình kết nối GLPI (thiếu BaseUrl/ClientId/Username/Password trong appsettings).");
@@ -46,6 +47,13 @@ public sealed partial class GlpiClient
         if (glpiSerial is not null && !string.Equals(glpiSerial.Trim(), serial.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Số seri trên GLPI ({glpiSerial}) khác số seri thiết bị ({serial}). Hãy đồng bộ lại thiết bị từ GLPI rồi thử lại, hệ thống không ghi nhầm sang máy khác.");
 
+        // Tài sản tự định nghĩa: API mới không có mục con Infocom → ghi qua API cũ.
+        if (CustomAssetItemtype(endpoint) is { } customItemtype)
+        {
+            await WriteInfocomLegacyAsync(customItemtype, glpiId, no, ct);
+            return glpiSerial?.Trim();
+        }
+
         // Infocom là mục con của thiết bị: {endpoint}/{id}/Infocom
         var infocomUrl = $"{assetUrl}/Infocom";
         var payload = JsonSerializer.Serialize(new Dictionary<string, string> { [_options.DeliveryFormField] = no });
@@ -54,7 +62,7 @@ public sealed partial class GlpiClient
         foreach (var method in new[] { HttpMethod.Patch, HttpMethod.Put, HttpMethod.Post })
         {
             (status, body) = await SendAsync(method, infocomUrl, payload, ct);
-            if (IsSuccess(status)) return;
+            if (IsSuccess(status)) return glpiSerial?.Trim();
             // 404/405/501: phương thức này không dùng được cho mục con (hoặc chưa có bản ghi tài chính) → thử cách kế tiếp
             if (status is not (HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)) break;
         }

@@ -675,18 +675,24 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
     foreach (var extra in extras)
         if (extra.GlpiId is not null && await glpi.CanWriteDeliveryFormAsync(extra.Loai, ct)) writable.Add(extra);
         else skipped.Add(extra.Ma);
+    string? mainGlpiSerial;
     try
     {
-        await glpi.SetDeliveryFormAsync(device.Loai, glpiId, device.Ma, handover.No, ct);
+        mainGlpiSerial = await glpi.SetDeliveryFormAsync(device.Loai, glpiId, device.Ma, handover.No, ct);
     }
     catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
     {
         return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
     }
+    var written = new System.Collections.Concurrent.ConcurrentBag<object>();
     var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
     await Parallel.ForEachAsync(writable, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (extra, token) =>
     {
-        try { await glpi.SetDeliveryFormAsync(extra.Loai, extra.GlpiId!.Value, extra.Ma, handover.No, token); }
+        try
+        {
+            var glpiSerial = await glpi.SetDeliveryFormAsync(extra.Loai, extra.GlpiId!.Value, extra.Ma, handover.No, token);
+            written.Add(new { ma = extra.Ma, loai = extra.Loai, glpi_serial = glpiSerial });
+        }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException) { failures.Add($"{extra.Ma}: {ex.Message}"); }
     });
     if (!failures.IsEmpty)
@@ -694,7 +700,9 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
     handover.GlpiSyncedNo = handover.No;
     handover.GlpiSyncedAt = DateTime.Now;
     await db.SaveChangesAsync(ct);
-    return Results.Ok(new { ok = true, glpi_synced_no = handover.GlpiSyncedNo, glpi_synced_at = handover.GlpiSyncedAt, extra_synced = writable.Count, skipped });
+    var devicesWritten = new List<object> { new { ma = device.Ma, loai = device.Loai, glpi_serial = mainGlpiSerial } };
+    devicesWritten.AddRange(written);
+    return Results.Ok(new { ok = true, glpi_synced_no = handover.GlpiSyncedNo, glpi_synced_at = handover.GlpiSyncedAt, devices = devicesWritten, extra_synced = writable.Count, skipped });
 });
 handovers.MapGet("/", async (string? search, string? kind, string? sync, int? page, int? pageSize, WareHubDbContext db) =>
 {
