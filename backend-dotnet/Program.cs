@@ -665,10 +665,16 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
     var device = handover.DeviceId is int deviceId ? await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, ct) : null;
     if (device?.GlpiId is not int glpiId || string.IsNullOrEmpty(device.Loai))
         return Results.BadRequest(new { error = "Thiết bị của phiếu này không có trên GLPI nên không cập nhật được" });
+    if (!await glpi.CanWriteDeliveryFormAsync(device.Loai, ct))
+        return Results.BadRequest(new { error = $"GLPI không hỗ trợ ghi Delivery form qua API cho loại thiết bị này ({device.Loai}). Hãy nhập số phiếu trực tiếp trên GLPI." });
     // Thiết bị đính kèm + màn hình trong phiếu cũng được ghi cùng số phiếu.
     var extraIds = HandoverExtraDeviceIds(handover.Payload, device.Id);
     var extras = extraIds.Count == 0 ? [] : await db.Devices.AsNoTracking().Where(x => extraIds.Contains(x.Id)).ToListAsync(ct);
-    var skipped = extras.Where(x => x.GlpiId is null || string.IsNullOrEmpty(x.Loai)).Select(x => x.Ma).ToList();
+    var writable = new List<Device>();
+    var skipped = new List<string>();
+    foreach (var extra in extras)
+        if (extra.GlpiId is not null && await glpi.CanWriteDeliveryFormAsync(extra.Loai, ct)) writable.Add(extra);
+        else skipped.Add(extra.Ma);
     try
     {
         await glpi.SetDeliveryFormAsync(device.Loai, glpiId, device.Ma, handover.No, ct);
@@ -678,7 +684,6 @@ handovers.MapPost("/{id:int}/sync-glpi", async (int id, WareHubDbContext db, Glp
         return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
     }
     var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
-    var writable = extras.Where(x => x.GlpiId is not null && !string.IsNullOrEmpty(x.Loai)).ToList();
     await Parallel.ForEachAsync(writable, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (extra, token) =>
     {
         try { await glpi.SetDeliveryFormAsync(extra.Loai, extra.GlpiId!.Value, extra.Ma, handover.No, token); }

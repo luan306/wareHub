@@ -27,6 +27,7 @@ export const handovers = {
   'hvp.syncSelected': ['Cập nhật {count} phiếu lên GLPI', 'Update {count} slips to GLPI'],
   'hvp.syncedAt': ['Đã đồng bộ {time}', 'Synced {time}'],
   'hvp.syncDone': ['Đã cập nhật {ok} phiếu lên GLPI.', 'Updated {ok} slips to GLPI.'],
+  'hvp.syncSkipped': [' Bỏ qua (GLPI không cho ghi qua API, cần nhập tay trên GLPI): {codes}', ' Skipped (GLPI API does not allow writing these, enter manually in GLPI): {codes}'],
   'hvp.syncPartial': ['Đã cập nhật {ok} phiếu, lỗi {fail}: {errors}', 'Updated {ok} slips, {fail} failed: {errors}'],
   'hvp.openReprint': ['Mở / In lại', 'Open / Reprint'],
   'hvp.confirmDelete': ['Xoá phiếu {no}{name}? Không thể khôi phục.', 'Delete slip {no}{name}? This cannot be undone.'],

@@ -93,14 +93,16 @@ export function Handovers() {
     setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.add(item.id)); return next; });
     let ok = 0;
     const errors = [];
+    const skipped = [];
     const CONCURRENCY = 3;
     let cursor = 0;
     const worker = async () => {
       while (cursor < targets.length) {
         const item = targets[cursor++];
         try {
-          await api.post(`/handovers/${item.id}/sync-glpi`, {});
+          const result = await api.post(`/handovers/${item.id}/sync-glpi`, {});
           ok += 1;
+          if (result?.skipped?.length) skipped.push(...result.skipped);
         } catch (err) {
           errors.push(`${item.no}: ${err.message}`);
         }
@@ -109,8 +111,9 @@ export function Handovers() {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker));
     setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.delete(item.id)); return next; });
     setSelected(new Map());
-    if (errors.length > 0) setError(t('hvp.syncPartial', { ok, fail: errors.length, errors: errors.join(' | ') }));
-    else setNotice(t('hvp.syncDone', { ok }));
+    const skippedText = skipped.length > 0 ? t('hvp.syncSkipped', { codes: skipped.join(', ') }) : '';
+    if (errors.length > 0) setError(t('hvp.syncPartial', { ok, fail: errors.length, errors: errors.join(' | ') }) + skippedText);
+    else setNotice(t('hvp.syncDone', { ok }) + skippedText);
     fetchItems();
   }
 

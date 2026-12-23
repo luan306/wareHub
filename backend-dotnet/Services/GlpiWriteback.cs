@@ -17,6 +17,16 @@ public sealed partial class GlpiClient
         _ => throw new InvalidOperationException($"Loại thiết bị \"{loai}\" chưa hỗ trợ cập nhật lên GLPI."),
     };
 
+    // API GLPI chỉ có mục con Infocom cho loại tài sản có sẵn (Computer/Phone/Monitor/Printer...),
+    // không có cho tài sản tự định nghĩa (/Assets/Custom/...), ví dụ máy tính bảng.
+    public async Task<bool> CanWriteDeliveryFormAsync(string? loai, CancellationToken ct = default)
+    {
+        if (loai is not ("laptop" or "desktop" or "phone" or "pda" or "monitor" or "printer" or "tablet")) return false;
+        if (loai != "tablet") return true;
+        try { return !(await ResolveTabletEndpointAsync(ct)).Contains("/Assets/Custom/", StringComparison.OrdinalIgnoreCase); }
+        catch (InvalidOperationException) { return false; }
+    }
+
     // Ghi số phiếu vào "Delivery form" (Thông tin tài chính) của đúng thiết bị có số seri `serial`.
     // Trước khi ghi, đọc lại thiết bị trên GLPI và đối chiếu số seri để không ghi nhầm sang máy khác.
     public async Task SetDeliveryFormAsync(string loai, int glpiId, string serial, string no, CancellationToken ct = default)
