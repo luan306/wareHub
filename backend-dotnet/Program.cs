@@ -641,8 +641,8 @@ handovers.MapGet("/latest", async (int device_id, string? model, WareHubDbContex
 {
     var latest = await db.Handovers.AsNoTracking().Where(x => x.DeviceId == device_id && x.Payload != null)
         .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).FirstOrDefaultAsync();
-    if (latest is not null)
-        return Results.Ok(new { found = true, source = "device", no = latest.No, created_at = latest.CreatedAt, data = JsonSerializer.Deserialize<JsonElement>(latest.Payload!) });
+    if (latest is not null && ParseResultJson(latest.Payload) is { } latestData)
+        return Results.Ok(new { found = true, source = "device", no = latest.No, created_at = latest.CreatedAt, data = latestData });
 
     model = ClampText(model, 200);
     if (!string.IsNullOrWhiteSpace(model))
@@ -651,8 +651,8 @@ handovers.MapGet("/latest", async (int device_id, string? model, WareHubDbContex
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(30).ToListAsync();
         foreach (var candidate in candidates)
         {
-            var data = JsonSerializer.Deserialize<JsonElement>(candidate.Payload!);
-            if (data.TryGetProperty("model", out var modelValue) && string.Equals(modelValue.GetString()?.Trim(), model.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (ParseResultJson(candidate.Payload) is not JsonElement { ValueKind: JsonValueKind.Object } data) continue;
+            if (data.TryGetProperty("model", out var modelValue) && modelValue.ValueKind == JsonValueKind.String && string.Equals(modelValue.GetString()?.Trim(), model.Trim(), StringComparison.OrdinalIgnoreCase))
                 return Results.Ok(new { found = true, source = "model", no = candidate.No, created_at = candidate.CreatedAt, data });
         }
     }
@@ -1527,6 +1527,8 @@ static async Task EnsureSchemaAsync(WareHubDbContext db)
     await EnsureHandoverKindColumnAsync(db);
     await EnsureHistoryActorNameColumnsAsync(db);
     await EnsureIndexAsync(db, "handovers", "IX_handovers_CreatedAt", "`created_at`");
+    await EnsureIndexAsync(db, "handovers", "IX_handovers_DeviceId", "`device_id`, `created_at`");
+    await EnsureIndexAsync(db, "devices", "IX_devices_CreatedAt", "`created_at`");
     await EnsureDeviceLoanTableAsync(db);
     await EnsureIndexAsync(db, "device_loans", "IX_device_loans_CreatedAt", "`created_at`");
     await EnsureEmployeeCostCenterTableAsync(db);

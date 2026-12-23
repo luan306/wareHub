@@ -93,14 +93,20 @@ export function Handovers() {
     setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.add(item.id)); return next; });
     let ok = 0;
     const errors = [];
-    for (const item of targets) {
-      try {
-        await api.post(`/handovers/${item.id}/sync-glpi`, {});
-        ok += 1;
-      } catch (err) {
-        errors.push(`${item.no}: ${err.message}`);
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const item = targets[cursor++];
+        try {
+          await api.post(`/handovers/${item.id}/sync-glpi`, {});
+          ok += 1;
+        } catch (err) {
+          errors.push(`${item.no}: ${err.message}`);
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker));
     setSyncingIds((previous) => { const next = new Set(previous); targets.forEach((item) => next.delete(item.id)); return next; });
     setSelected(new Map());
     if (errors.length > 0) setError(t('hvp.syncPartial', { ok, fail: errors.length, errors: errors.join(' | ') }));
